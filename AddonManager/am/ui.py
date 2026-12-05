@@ -44,7 +44,7 @@ VERSION_SAMPLE = "v10.10.10-beta.10"   # sets the Installed/Latest column widths
 # Windows (Segoe UI 9) looks exactly as before.
 LINUX_VERSION_SAMPLE = "v1.10.0-beta.10"
 LINUX_COL_GAP = 6
-LINUX_NAME_GAP = 14   # px (scaled) after the Name column on Linux
+LINUX_NAME_GAP = 8   # px (scaled) after the Name column on Linux (same width rule: 680 px)
 if os.name != "nt":
     VERSION_SAMPLE = LINUX_VERSION_SAMPLE
 SHARE_SETTING = "share_stats"   # settings.json: False = no usage ping at all

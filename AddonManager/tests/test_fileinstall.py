@@ -1138,7 +1138,11 @@ class WindowFileTests(unittest.TestCase):
         base = float(self.root.tk.call("tk", "scaling"))
         patches = [mock.patch.object(ui, "LINUX_SLIM_BUTTONS", True),
                    mock.patch.object(ui, "SETTINGS_BUTTON", "Settings"),
-                   mock.patch.object(ui, "BETA_MAIN_TEXT", "Betas")] if simulate else []
+                   mock.patch.object(ui, "BETA_MAIN_TEXT", "Betas"),
+                   # Linux's narrower column gaps (and the wider gap after Name, which
+                   # follows LINUX_COL_GAP): the CI's real-Linux width counts them
+                   mock.patch.object(ui, "COL_GAP", ui.LINUX_COL_GAP),
+                   mock.patch.object(ui, "VERSION_SAMPLE", ui.LINUX_VERSION_SAMPLE)] if simulate else []
         for p in patches:
             p.start()
             self.addCleanup(p.stop)
