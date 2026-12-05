@@ -1,5 +1,6 @@
-"""Settings > Share game data > "What is sent...": what All-in-One Guide's game data holds,
-what it never holds, and the exact pages as they would be sent (read in a thread, only while
+"""Settings > Share game data > "What is sent...": what the game data of All-in-One Guide or
+its Data Helper holds (one list per saved file: "WoW account 1", "WoW account 1 - Data
+Helper"), what it never holds, and the exact pages as they would be sent (read in a thread, only while
 WoW is closed: am\\gather.py). Read-only; no logo or game art."""
 
 import threading
@@ -11,15 +12,27 @@ from am.backup_ui import _Dialog
 
 TITLE = "What is sent"
 WHAT = (
-    "All-in-One Guide keeps game facts on this PC while you play:\n"
-    "- quests: XP, givers, chains, objectives, rewards offered and picked, abandoned and "
-    "failed quests;\n"
-    "- the world: NPC and mob spots (whole map percent), drops, loot gold, deaths, fights "
-    "(time to kill, spells used), professions, reputation gains, dungeon runs, travel and "
-    "flights;\n"
-    "- the guide: skips, stuck steps, your settings, addon errors and speed;\n"
-    "- you: race, realm, class, spec, group size (a number), game language, addon version, "
-    "gear item levels, stats, rested XP and the day (no time).")
+    "All-in-One Guide or its Data Helper keeps game facts on this PC while you play:\n"
+    "- quests: XP, givers, chains, objectives, quest types, map spots, rewards offered and "
+    "picked, which quests a giver offers you and which of them you've done, abandoned, "
+    "failed and vanished quests, waits;\n"
+    "- creatures and loot: NPC and mob spots (whole map percent), drops, loot (from mobs, "
+    "bosses, chests, gathering and opened items), loot gold, deaths and their cause, fights "
+    "(time to kill, spells used), how creatures react to you, how far they notice and chase "
+    "you, how many come at once, rare mob, treasure and map markers, abilities of beasts you "
+    "tame;\n"
+    "- places and travel: the routes you walk, ride or swim (rough map squares, no times), "
+    "indoors or under water, doors, ledges, places you got stuck, flights and their cost, "
+    "boats and teleports, hearthstone cooldown, vendors, trainers and services with their "
+    "prices, professions, recipes, reputation gains, dungeon runs, battleground results "
+    "(win or loss, honor, length), holiday events, the server's reset times;\n"
+    "- the guide (All-in-One Guide only): skips, stuck steps, your settings and speed;\n"
+    "- errors from either addon;\n"
+    "- you: race, realm, class, spec, talent choices, group size (a number), game language, "
+    "addon version, gear item levels, stats, rested XP, speed and riding skill, currency "
+    "gains, mounts, toys, pets and recipes you learn, how often you enter dungeons, raids or "
+    "battlegrounds, "
+    "resurrection sickness and the day (no time).")
 NEVER = ("Never your name, account, BattleTag, guild, chat, other players, your gold total, "
          "reputation standing or health.")
 WHY = "Shared pages help fix and speed up the guides for everyone."
@@ -31,6 +44,8 @@ SENDER = ("A random sender code made on this PC is sent with the pages, so bad d
           "sender can be spotted and left out. It isn't linked to your account.")
 RIGHTS = ("By sharing, you give up your own rights in these lines (CC0), so they can be used "
           "freely in the guides; game content stays Blizzard's.")
+# the box's first line: the exact pages come after the long explanation
+POINTER = "The exact pages are at the bottom of this window."
 INFO = "\n\n".join((WHAT, NEVER, WHY, WHEN, IP, SENDER, RIGHTS))
 PAGES_HEAD = "The pages on this PC, exactly as they are sent:"
 LOADING = "Reading the pages..."
@@ -58,6 +73,11 @@ class GameDataDialog(_Dialog):
         self.text.tag_configure("list", wrap="word", lmargin2=theme.px(12))
         self.text.tag_configure("head", wrap="word", foreground=theme.HEAD,
                                 font=theme.font("bold", bigger=-1))
+        # the pointer to the pages: muted; account labels: bold in the normal text
+        # colour (not the gold headings), set off by a little space above
+        self.text.tag_configure("pointer", wrap="word", foreground=theme.MUTED)
+        self.text.tag_configure("account", wrap="none", foreground=theme.TEXT,
+                                font=theme.font("bold", bigger=-1), spacing1=theme.px(6))
         self.vbar = ttk.Scrollbar(box, orient="vertical", command=self.text.yview,
                                   style="Gold.Vertical.TScrollbar")
         self.hbar = ttk.Scrollbar(box, orient="horizontal", command=self.text.xview,
@@ -96,6 +116,7 @@ class GameDataDialog(_Dialog):
         t = self.text
         t.configure(state="normal")
         t.delete("1.0", "end")
+        t.insert("end", POINTER + "\n\n", "pointer")
         # the "- ..." lines hang (wrapped lines indent past the dash)
         for i, para in enumerate(INFO.split("\n\n")):
             for line in para.split("\n"):
@@ -105,7 +126,7 @@ class GameDataDialog(_Dialog):
         if note:
             t.insert("end", note + "\n", "info")
         for label, pages in self.pages or ():
-            t.insert("end", label + "\n", "head")
+            t.insert("end", label + "\n", "account")
             t.insert("end", ("\n".join(pages) if pages else NO_PAGES) + "\n")
         t.configure(state="disabled")
 

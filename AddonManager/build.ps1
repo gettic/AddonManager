@@ -136,7 +136,12 @@ try {
         Write-Host 'Tests ...'
         if ($fp) { [void](Write-TestStamp '') }
         $env:ADDONMANAGER_TEST_TMP = Join-Path $work 'tests'
-        & $py -m unittest discover -s tests -t .
+        # unittest writes its progress to stderr. When this script's output is redirected
+        # (*> file, 2>&1), PowerShell 5.1 turns each stderr line into an error, which with
+        # 'Stop' ends the script at the first dot. So 'Continue' here; the exit code decides.
+        $eap = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try { & $py -m unittest discover -s tests -t . } finally { $ErrorActionPreference = $eap }
         if ($LASTEXITCODE) { throw 'Tests failed.' }
         Remove-Item Env:\ADDONMANAGER_TEST_TMP
         if (-not $fp) {

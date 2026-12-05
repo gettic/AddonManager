@@ -352,6 +352,17 @@ class WindowTests(unittest.TestCase):
         self.assertIn("Show beta versions", cells["status_tip"].text)
         self.assertIn("only together with Guide", app.message_var.get())
 
+    def test_beta_only_main_row_is_a_muted_state_not_a_message(self):
+        """ui look check 1: "Beta only" is the row's state (muted, tooltip says why); the
+        message line keeps the check's summary instead of the beta text."""
+        self.write(guide_beta=True)
+        app = self.make_app()
+        cells = self.cells(app, "Guide")
+        self.assertEqual(cells["status"].cget("text"), "Beta only")
+        self.assertEqual(str(cells["status"].cget("style")), "Muted.TLabel")
+        self.assertIn("Show beta versions", cells["status_tip"].text)
+        self.assertNotIn("only out as a test", app.message_var.get())
+
     def test_needs_row_look(self):
         self.write(guide_beta=True)
         app = self.make_app()

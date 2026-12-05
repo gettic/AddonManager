@@ -202,6 +202,12 @@ _SELFTEST_PAGE = ("AOGD1 rid=k3x9q2ab;h=1;v=0.3.0;b=1.60.1.70959;fac=A;cls=WARRI
                   "realm=Forever Test;loc=enUS;day=2026-11-26;cnt=3 AOGD1 k=qxp;q=783;xp=85;pl=2;"
                   "ql=1 AOGD1 k=camp;npc=80;m=1429;x=27;y=46;n=11 AOGD1 k=drop;npc=38;it=752;"
                   "loot=14;got=3 AOGD1 ck=bfc547a4")
+# The same facts as a Data Helper page (header ad=h; its own version).
+_SELFTEST_HELPER_PAGE = (
+    "AOGD1 rid=h7m2w4cd;h=1;ad=h;v=0.0.1;b=1.60.1.70959;fac=A;cls=WARRIOR;race=Human;"
+    "realm=Forever Test;loc=enUS;day=2026-11-26;cnt=3 AOGD1 k=qxp;q=783;xp=85;pl=2;"
+    "ql=1 AOGD1 k=camp;npc=80;m=1429;x=27;y=46;n=11 AOGD1 k=drop;npc=38;it=752;"
+    "loot=14;got=3 AOGD1 ck=46314942")
 
 
 def _selftest_gather(step):
@@ -215,7 +221,14 @@ def _selftest_gather(step):
                 '\t\t\t\t"' + _SELFTEST_PAGE.replace("xp=85", "xp=86") + '", -- [2]\n'
                 '\t\t\t},\n\t\t},\n\t},\n}\n')
         pages = gather.pages_in(text)
-        return step("gather", pages == [_SELFTEST_PAGE], f"{len(pages)} page found")
+        # the Data Helper's file: same layout under its own global; the guide's global
+        # inside it (or the Helper's in the guide's file) is never read
+        helper = text.replace("AllinOneGuideDB", "AllinOneGuideHelperDB").replace(
+            _SELFTEST_PAGE, _SELFTEST_HELPER_PAGE)
+        hpages = gather.pages_in(helper, "AllinOneGuideHelperDB")
+        ok = (pages == [_SELFTEST_PAGE] and hpages == [_SELFTEST_HELPER_PAGE]
+              and gather.pages_in(helper) == [] and gather.pages_in(text, "AllinOneGuideHelperDB") == [])
+        return step("gather", ok, f"{len(pages)} page found, {len(hpages)} Data Helper page found")
     except Exception as e:
         return step("gather", False, repr(e))
 

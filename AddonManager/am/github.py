@@ -33,13 +33,15 @@ class ReleaseError(Exception):
     """kind: no_release, beta_only (only pre-releases while betas are off), no_asset,
     not_out (a tag-prefixed entry, e.g. a guide pack, with no release of its own yet),
     rate_limited, offline, timeout, certificate, bad.
-    wait: seconds until GitHub's limit resets (rate_limited)."""
+    wait: seconds until GitHub's limit resets (rate_limited). version: for beta_only, the
+    test version that is out (shown under Latest when it is installed)."""
 
-    def __init__(self, kind, detail="", wait=0):
+    def __init__(self, kind, detail="", wait=0, version=""):
         super().__init__(f"{kind}: {detail}")
         self.kind = kind
         self.detail = detail
         self.wait = wait
+        self.version = version
 
 
 def api_base(override=None, allow_local=False):
@@ -250,7 +252,8 @@ def choose(stable, beta, show_betas, prefix=""):
         return beta, True
     if stable is None:
         if beta is not None:   # only test versions so far: offered once betas are switched on
-            raise ReleaseError("beta_only", f"only pre-releases ({beta['tag']})")
+            raise ReleaseError("beta_only", f"only pre-releases ({beta['tag']})",
+                               version=plain_tag(beta["tag"], prefix))
         raise ReleaseError("no_release", "no releases")
     return stable, False
 
@@ -390,7 +393,8 @@ def cached_preview(known, base=None, allow_local=False, cache_file=None, show_be
     try:
         cache = load_cache(cache_file) if cache_file else {}
         builtin = {a.get("folder"): a for a in (config.BUILTIN_LIST.get("addons", [])
-                                                 + config.BUILTIN_LIST.get("packs", []))
+                                                 + config.BUILTIN_LIST.get("packs", [])
+                                                 + config.BUILTIN_LIST.get("extras", []))
                    if isinstance(a, dict)}
         by_name = {}
         prefix, suffix = base + "|", "|releases"
@@ -413,7 +417,11 @@ def cached_preview(known, base=None, allow_local=False, cache_file=None, show_be
                 prefix = ""
             parent = known_entry.get("parent")
             if manifest_mod.is_safe_folder(parent):
-                addon = dataclasses.replace(addon, parent=parent)
+                addon = dataclasses.replace(addon, parent=parent,
+                                            with_parent=known_entry.get("with_parent") is True)
+            after = known_entry.get("after")
+            if manifest_mod.is_safe_folder(after):
+                addon = dataclasses.replace(addon, after=after)
             if repo and manifest_mod.is_safe_repo(repo):
                 addon = dataclasses.replace(addon, repo=repo, tag_prefix=prefix)
                 entry = _cached_releases(cache, cache_key(base, repo, prefix))

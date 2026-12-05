@@ -372,7 +372,7 @@ class WindowTests(unittest.TestCase):
             self.beta_box(app).invoke()
             self.pump(app)
             self.assertIs(config.load_settings()["show_betas"], True)
-            self.assertEqual(self.latest_text(app, "TaxiTime"), "v1.4.0-beta.1 (beta)")
+            self.assertEqual(self.latest_text(app, "TaxiTime"), "v1.4.0-beta.1")   # says beta once (ui look check 4)
             # No wobble: the Status column (and the buttons) stay where they were.
             self.assertEqual(self.column_xs(app), xs_before)
             app.row_widgets["TaxiTime"][1].invoke()
@@ -493,7 +493,7 @@ class WindowTests(unittest.TestCase):
             self.assertFalse(os.path.exists(os.path.join(self.addons, "TaxiTime")))
             self.beta_box(app).invoke()
             self.pump(app)
-            self.assertEqual(self.latest_text(app, "TaxiTime"), "v0.2.0-beta.12 (beta)")
+            self.assertEqual(self.latest_text(app, "TaxiTime"), "v0.2.0-beta.12")   # says beta once
             self.assertEqual(self.status(app, "TaxiTime"), ("Not installed", "Install"))
 
     def test_beta_switch_no_flicker(self):
@@ -535,7 +535,7 @@ class WindowTests(unittest.TestCase):
             self.assertEqual(len(renders), 1)                     # one redraw
             self.assertEqual(len(game_checks), checks_before)     # no full check
             self.assertNotEqual(app.message_var.get(), "Checking for updates...")
-            self.assertEqual(self.latest_text(app, "TaxiTime"), "v1.4.0-beta.1 (beta)")
+            self.assertEqual(self.latest_text(app, "TaxiTime"), "v1.4.0-beta.1")   # says beta once (ui look check 4)
             # The same row widgets, only updated.
             self.assertEqual([str(w) for w in app.list_frame.winfo_children()], widgets)
             # "Check again" also keeps the widgets when the addons stay the same.

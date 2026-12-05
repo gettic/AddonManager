@@ -44,6 +44,7 @@ VERSION_SAMPLE = "v10.10.10-beta.10"   # sets the Installed/Latest column widths
 # Windows (Segoe UI 9) looks exactly as before.
 LINUX_VERSION_SAMPLE = "v1.10.0-beta.10"
 LINUX_COL_GAP = 6
+LINUX_NAME_GAP = 14   # px (scaled) after the Name column on Linux
 if os.name != "nt":
     VERSION_SAMPLE = LINUX_VERSION_SAMPLE
 SHARE_SETTING = "share_stats"   # settings.json: False = no usage ping at all
@@ -59,6 +60,7 @@ BANNER_TITLE = "Gettic's Addon Manager - A Member of Dane Hird"
 BANNER_HEAD, BANNER_SUB = "Gettic's Addon Manager", "A Member of Dane Hird"
 ROW_GAP = 3   # px (100 %) above and below each list row's button
 SCREEN_MARGIN = 80   # the window never grows taller than the screen minus this (taskbar)
+MIN_LIST_ROWS = 3   # list rows the smallest window still shows (more scroll)
 WINDOW_SETTING = "window"   # 'WxH+X+Y' where the player left the window
 # Linux only: the bottom row's buttons with less side padding (its fonts are about 1.2x
 # wider), so the row keeps real room inside the smallest window. Windows unchanged.
@@ -68,6 +70,7 @@ COL_GAP = 10 if os.name == "nt" else LINUX_COL_GAP   # space after the list's te
 # The gear needs a symbol font; Linux (Noto Sans) may not have one, so plain text there.
 CLOSE_WAIT = 30         # s: X during a Receive/Send waits this long for it to stop, at most
 CLOSE_POLL_MS = 200     # (the locking step of a received backup is never cut off)
+GATHER_CLOSE_WAIT = 10  # s: closed while game data is read or sent: finish hidden, this long at most
 COPY_MENU = "Copy"
 OPEN_ADDONS_MENU = "Open AddOns folder"
 OPEN_LOG_MENU = "Open log folder"
@@ -92,8 +95,8 @@ REPORTS_NOTE = ("On unless you switch it off. Reports you press Send on go out a
                 "spec, game/addon version, the targeted NPC's number and map position if "
                 "allowed. The page never shows your name, realm or account.")
 GATHER_TEXT = "Share game data"
-GATHER_NOTE = ("On unless you switch it off. Sends All-in-One Guide's game facts while WoW "
-               "is closed. Never your name or account.")
+GATHER_NOTE = ("On unless switched off. Sends guide and Data Helper facts while WoW is "
+               "closed. No names.")   # 2 lines even on Linux at 150 % (Settings height)
 GATHER_LINK = "What is sent..."
 
 
@@ -166,16 +169,23 @@ def _is_installed_beta(row, installed_v):
 class Row:
     """One addon line in the list."""
 
-    def __init__(self, folder, name, latest=None, addon=None, description="", parent=""):
+    def __init__(self, folder, name, latest=None, addon=None, description="", parent="",
+                 entry=None):
         self.folder, self.name, self.latest = folder, name, latest
         self.addon, self.description = addon, description
         self.parent = parent   # a pack: the main addon's folder (shown indented under it)
+        # From the list entry, kept when there is no release to offer (addon is None, e.g.
+        # "Beta only" while betas are off): a part of its parent (the walking map) stays one.
+        self.with_parent = bool(parent and entry is not None and entry.with_parent)
+        self.tag_prefix = entry.tag_prefix if entry is not None else ""
         self.needs = None      # (status, reason): a pack whose main addon can't go in now
         self.state = None   # None, "queued", "installing", "error"
         self.message = ""
         self.problem = ""   # short status when the latest release couldn't be read
         self.problem_kind = ""   # its ReleaseError kind (e.g. no_release)
         self.problem_full = ""   # the whole reason (the Status tooltip)
+        self.beta_seen = ""      # beta_only: the test version that is out (Latest, if installed)
+        self.parent_name = ""    # the main addon's name (set when installing)
 
 
 class App:
@@ -231,6 +241,10 @@ class App:
         self._gather_busy = False       # a look or send thread runs
         self._gather_stamp = None       # the saved files' sizes/times at the last full look
         self.gather_settle_s = reports.SETTLE_S
+        self._gather_exit_since = None  # closing: the window is hidden while game data finishes
+        self._gather_looked = False     # a look has started this run
+        self._gather_off_hint = False   # this install run put in the Data Helper while sharing is off
+        self.gather_close_wait = GATHER_CLOSE_WAIT
         # The app's own update check must be done first (latest/outdated for the app).
         self._app_checked = not app_exe or bool(updated_from)
         self._app_newer = False
@@ -271,10 +285,13 @@ class App:
 
         root.title(APP_NAME)
         theme.apply(root)   # first: sizes below follow the display scaling
-        start = [theme.px(START_WIDTH), theme.px(START_HEIGHT)]
+        # Never taller than the screen (a Steam Deck at 150 %: 800 px, px(500) = 782).
+        start = [theme.px(START_WIDTH), max(theme.px(MIN_HEIGHT), min(
+            theme.px(START_HEIGHT), root.winfo_screenheight() - SCREEN_MARGIN))]
         root.geometry(f"{start[0]}x{start[1]}")
         root.minsize(MIN_WIDTH, theme.px(MIN_HEIGHT))
         self._min_width = MIN_WIDTH   # grows if the list's rows need more (see _fit_min_width)
+        self._min_height = theme.px(MIN_HEIGHT)   # grows so a few list rows always show
         self._need_h = 0              # the height the content asked for last (see _fit_height)
         self._size = start            # used until the window is on screen
         self.remember_window = False  # run() turns it on (never in hidden/test runs)
@@ -798,9 +815,13 @@ class App:
         self._rows_key = key
 
     def _col_gap(self, col):
-        """Space after a list column: at least px(12) between Status and the buttons."""
+        """Space after a list column: at least px(12) between Status and the buttons. On
+        Linux (narrow gaps) the addon's name gets px(LINUX_NAME_GAP), so a name and the
+        Installed version never read as one phrase."""
         if col >= 4:
             return 0
+        if col == 0 and COL_GAP == LINUX_COL_GAP:
+            return max(COL_GAP, theme.px(LINUX_NAME_GAP))
         return max(COL_GAP, theme.px(12)) if col == 3 else COL_GAP
 
     def render(self):
@@ -823,9 +844,10 @@ class App:
             cells["name"].configure(text=row.name)
             cells["name_tip"].text = row.description
             cells["installed"].configure(text=versions.display(installed_v) if exists else "-")
-            latest_text = versions.display(row.latest) if row.latest else "-"
-            if row.latest and row.addon and row.addon.beta:
-                latest_text += " (beta)"
+            latest_text = (versions.display(row.latest) if row.latest else
+                           versions.display(row.beta_seen) if exists and row.beta_seen else "-")
+            if row.latest and row.addon and row.addon.beta and "beta" not in latest_text.lower():
+                latest_text += " (beta)"   # not twice: "v0.1.0-beta.1" already says it
             cells["latest"].configure(text=latest_text)
             status_text = STATUS_TEXT[status]
             if exists and not installed_v and status == versions.NO_LATEST:
@@ -867,7 +889,9 @@ class App:
             if row.state == "error":
                 status_label.configure(text=status_text, style="Failed.TLabel", foreground="",
                                        background=theme.ERROR_BG)
-            elif was_removed and not row.state:
+            elif (was_removed or go_back or no_normal
+                  or (row.problem_kind == "beta_only" and not row.addon)) and not row.state:
+                # removed, "Beta only" or "Beta installed": a state, not plain text (muted)
                 status_label.configure(text=status_text, style="Muted.TLabel", foreground="",
                                        background=back)
             else:
@@ -882,6 +906,11 @@ class App:
                 cells["status_tip"].text = errors.NO_NORMAL_YET
             elif row.problem and not row.addon and not row.state:
                 cells["status_tip"].text = row.problem_full   # e.g. "Can't check now": why
+            elif _follows_parent(row) and self._parent_installed(row):
+                # e.g. the walking map: no Uninstall of its own while the guide is in
+                parent = self._row(row.parent)
+                cells["status_tip"].text = errors.part_of(
+                    row.name, parent.name if parent is not None else row.parent)
             else:
                 cells["status_tip"].text = ""
             # One button: the action the row needs; Uninstall when installed and nothing
@@ -901,12 +930,14 @@ class App:
                 # A pack that isn't installed: only its own Install button (the player
                 # picks their packs); Update all still updates installed packs.
                 if status in ALL_STATUSES and not was_removed and not (
-                        row.parent and status == versions.NOT_INSTALLED):
+                        _own_pick(row, self._parent_installed(row))
+                        and status == versions.NOT_INSTALLED):
                     any_action = True
                     any_update = any_update or status == versions.UPDATE
                     updates += status == versions.UPDATE
                     missing += status == versions.NOT_INSTALLED
-            elif exists and self.addons_dir:
+            elif exists and self.addons_dir and not (_follows_parent(row)
+                                                     and self._parent_installed(row)):
                 button.configure(text=UNINSTALL_BUTTON, width=self._row_chars(),
                                  style="Uninstall.Item.TButton",
                                  command=lambda r=row: self.remove_row(r))
@@ -919,8 +950,12 @@ class App:
             else:
                 self._set_enabled(button, not self.busy)
                 button.grid()
-                cells["button_tip"].text = (errors.REMOVE_TIP if uninstall else
-                                            errors.REMOVE_RIGHT_CLICK if exists else "")
+                parent = self._row(row.parent) if _follows_parent(row) else None
+                cells["button_tip"].text = (
+                    errors.REMOVE_TIP if uninstall else
+                    errors.REMOVE_RIGHT_CLICK if exists else
+                    errors.installs_too(parent.name) if parent is not None
+                    and not self._installed(row.parent)[0] else "")
             self.row_widgets[row.folder] = (status_label, button, status)
             self.remove_widgets[row.folder] = uninstall
         # Update all when an installed addon has an update, else Install all. Kept as it
@@ -968,10 +1003,25 @@ class App:
         m = 2 * self.margin
         need = max(MIN_WIDTH, self.list_box.winfo_reqwidth() + m,
                    self.settings_button.master.winfo_reqwidth() + m)
-        if need != self._min_width:
-            self._min_width = need
-            self.root.minsize(need, theme.px(MIN_HEIGHT))
+        min_h = self._min_list_height()
+        if need != self._min_width or min_h != self._min_height:
+            self._min_width, self._min_height = need, min_h
+            self.root.minsize(need, min_h)
         self._fit_height()
+
+    def _min_list_height(self):
+        """The window's smallest height: at least px(MIN_HEIGHT), and enough for the list's
+        header + MIN_LIST_ROWS rows besides everything else (a banner, the update bar), so
+        the smallest window never squeezes the list to nothing. Never above the screen."""
+        least = theme.px(MIN_HEIGHT)
+        try:
+            view = self.list_view.winfo_reqheight()
+            rest = self.root.winfo_reqheight() - view
+            rows = self._head_h() + MIN_LIST_ROWS * self._row_h + self.box_pad
+            want = rest + min(view, rows)
+            return max(least, min(want, self.root.winfo_screenheight() - SCREEN_MARGIN))
+        except (tk.TclError, AttributeError):
+            return least
 
     def _fit_height(self):
         """When the content needs more height than before (more rows, a banner, the update
@@ -1003,11 +1053,11 @@ class App:
         if size is None:
             return
         w, h, x, y = size
-        if w < self._min_width or h < theme.px(MIN_HEIGHT):
+        if w < self._min_width or h < self._min_height:
             return
         # Never bigger than the screen (a smaller screen than last time).
         w = max(self._min_width, min(w, self.root.winfo_screenwidth()))
-        h = max(theme.px(MIN_HEIGHT), min(h, self.root.winfo_screenheight() - SCREEN_MARGIN))
+        h = max(self._min_height, min(h, self.root.winfo_screenheight() - SCREEN_MARGIN))
         if not _on_screen(self.root, x, y, w):
             log.info("Saved window place is off-screen; using the default")
             return
@@ -1120,7 +1170,7 @@ class App:
     def _app_finished(self, ok):
         if ok:
             log.info("Updated to %s; closing the old version", self.app_update.version)
-            self.close()
+            self.close(finish_gather=False)   # the new version sends the game data itself
             return
         selfupdate.remember_failed(self.app_update.version)
         if self._was_visible:
@@ -1382,7 +1432,8 @@ class App:
         if not 0 <= index < len(self.rows):
             return
         row = self.rows[index]
-        can = bool(self.addons_dir and not self.busy and self._installed(row.folder)[0])
+        can = bool(self.addons_dir and not self.busy and self._installed(row.folder)[0]
+                   and not (_follows_parent(row) and self._parent_installed(row)))
         self.row_menu.entryconfigure(0, label=errors.remove_menu_label(row.name),
                                      state="normal" if can else "disabled",
                                      command=lambda r=row: self.remove_row(r))
@@ -1396,6 +1447,11 @@ class App:
         good on a drive without one, after saying so). Only guild addons; never WTF."""
         if self.busy or not self.addons_dir:
             return False
+        if _follows_parent(row) and self._parent_installed(row):
+            # a part (e.g. the walking map) goes with its main addon, never on its own
+            parent = self._row(row.parent)
+            self.set_message(errors.part_of(row.name, parent.name if parent else row.parent))
+            return False
         if not self._installed(row.folder)[0]:
             # Already gone (deleted by hand since the last check): say so and show it as
             # Removed, so the row matches what's on disk.
@@ -1408,12 +1464,14 @@ class App:
         except Exception:
             log.exception("Trash check failed")
             where = None
+        parts = [c for c in self._children_of(row) if self._installed(c.folder)[0]]
         others = [r.folder for r in self.rows
-                  if r.folder != row.folder and self._installed(r.folder)[0]]
+                  if r.folder != row.folder and r not in parts and self._installed(r.folder)[0]]
         needs = installer.needed_by(self.addons_dir, row.folder, others)
         needs = [next((r.name for r in self.rows if r.folder == f), f) for f in needs]
         if not self.confirm(errors.remove_title(row.name),
-                            errors.remove_text(row.name, where, needs),
+                            errors.remove_text(row.name, where, needs,
+                                               parts=[c.name for c in parts]),
                             errors.REMOVE_OK if where else errors.DELETE_OK,
                             errors.REMOVE_CANCEL):
             return False
@@ -1424,7 +1482,8 @@ class App:
         threading.Thread(target=_remove_worker, daemon=True,
                          args=(self.queue, row.folder, row.name, self.addons_dir,
                                sorted(self._guild_folders()),
-                               self.trash.send if where else None, where)).start()
+                               self.trash.send if where else None, where,
+                               [(c.folder, c.name) for c in parts])).start()
         return True
 
     def _ask_folder_dialog(self):
@@ -1531,7 +1590,7 @@ class App:
             log.exception("Last known list failed")
             addons = []
         self.rows = [Row(a.folder, a.name, a.version or None, a if a.version else None,
-                         a.description, a.parent) for a in addons]
+                         a.description, a.parent, a) for a in addons]
 
     def toggle_share(self):
         """Share anonymous counts switched: save it. On again: send today's count now if it
@@ -1840,14 +1899,17 @@ class App:
                                 self._installed(a.folder)[0]):
                     continue   # a pack that isn't out yet: no row until its first release
                 if a.folder in problems:
-                    row = Row(a.folder, a.name, None, None, a.description, a.parent)
+                    row = Row(a.folder, a.name, None, None, a.description, a.parent, a)
                     row.problem, full = errors.release_message(problems[a.folder], a.name)
                     row.problem_full = full
                     row.problem_kind = getattr(problems[a.folder], "kind", "")
-                    if full not in notes:
+                    row.beta_seen = getattr(problems[a.folder], "version", "") or ""
+                    # "Beta only" is a normal state: its row + tooltip say it, the message
+                    # line keeps the check's summary
+                    if full not in notes and row.problem_kind != "beta_only":
                         notes.append(full)
                 else:
-                    row = Row(a.folder, a.name, a.version, a, a.description, a.parent)
+                    row = Row(a.folder, a.name, a.version, a, a.description, a.parent, a)
                 self.rows.append(row)
             self.settings = config.load_settings()
             self.settings["known_addons"] = [[r.folder, r.name] for r in self.rows]
@@ -1890,8 +1952,8 @@ class App:
             exists, v = self._installed(row.folder)
             if not exists and row.folder in removed:
                 continue   # the player removed it: only its own Install button brings it back
-            if not exists and row.parent:
-                continue   # packs the player hasn't picked: only their own Install button
+            if not exists and _own_pick(row, self._parent_installed(row)):
+                continue   # packs / the Data Helper not picked: only their own Install button
             if versions.status(exists, v, row.latest) in ALL_STATUSES:
                 rows.append(row)
         if rows:
@@ -1904,7 +1966,7 @@ class App:
         rows = [r for r in rows if r.addon is not None and r.addon.url]
         if self.busy or not self.addons_dir or not rows:
             return
-        rows = self._with_parents(rows, from_all)
+        rows = self._with_children(self._with_parents(rows, from_all))
         if not rows:
             self.render()
             return
@@ -1914,6 +1976,9 @@ class App:
             return
         self.busy = True
         self.installing = True
+        for r in rows:   # for the worker's "not without <main addon>" message
+            p = self._row(r.parent) if r.parent else None
+            r.parent_name = p.name if p is not None else r.parent
         self._set_removed(self._removed() - {r.folder for r in rows})
         for row in rows:
             row.state, row.message = "queued", ""
@@ -1951,6 +2016,42 @@ class App:
                 out.append(row)
         if why:
             self.set_message(why)
+        return out
+
+    def _parent_installed(self, row):
+        return bool(row.parent) and self._installed(row.parent)[0]
+
+    def _children_of(self, row):
+        """Rows that are part of this one ("with_parent", e.g. the guide's walking map)."""
+        return [r for r in self.rows if r.parent == row.folder and _follows_parent(r)]
+
+    def _with_children(self, rows):
+        """rows with each addon's parts ("with_parent") right after it, when they have a
+        release to install and aren't up to date (they go in, and update, with it)."""
+        out = []
+        for row in rows:
+            if row not in out:
+                out.append(row)
+            for child in self._children_of(row):
+                exists, v = self._installed(child.folder)
+                if (child not in out and child.addon is not None and child.addon.url
+                        and versions.status(exists, v, child.latest) in ALL_STATUSES):
+                    out.append(child)
+        return out
+
+    def _missing_parts(self):
+        """Parts ("with_parent") not installed (or with an update) while their parent is
+        installed: e.g. the walking map deleted by hand, or out for the first time."""
+        out = []
+        for row in self.rows:
+            if (not _follows_parent(row) or row.addon is None or not row.addon.url
+                    or row.state):
+                continue
+            if not self._installed(row.parent)[0]:
+                continue
+            exists, v = self._installed(row.folder)
+            if not exists:
+                out.append(row)
         return out
 
     def _row(self, folder):
@@ -2027,6 +2128,9 @@ class App:
             self._maybe_send_stats()
             self._maybe_find_reports()
             self.files.after_load()   # a file dropped/handed over during the check
+            missing = self._missing_parts() if msg[1] is not None else []
+            if missing and not self.busy and not self.files.running:
+                self.install_rows(missing)   # e.g. the walking map of an installed guide
         elif kind == "start":
             row = self._row(msg[1])
             if row:
@@ -2044,7 +2148,13 @@ class App:
             row = self._row(msg[1])
             if row:
                 row.state = None
-                self.set_message(errors.success_message(row.name, versions.display(msg[2])))
+                text = errors.success_message(row.name, versions.display(msg[2]))
+                if (msg[1] == gather.HELPER_STEM
+                        and not gather.is_on(config.load_settings())):
+                    # the Data Helper only records; with sharing off nothing leaves the PC
+                    self._gather_off_hint = True
+                    text += " " + errors.GATHER_OFF_HINT
+                self.set_message(text)
             self.progress.configure(value=100)
             self.render()
         elif kind == "error":
@@ -2061,10 +2171,16 @@ class App:
                 row.state = None
                 self.set_message(msg[3] if len(msg) > 3
                                  else errors.removed_message(row.name, where))
-                if (row.parent and row.addon is None and row.problem_kind == "not_out"
-                        and not self._installed(folder)[0]):
-                    self._drop_row(row)   # a pack that isn't out: no row once it's gone
+                if _gone_row(row, self._installed(folder)[0]):
+                    self._drop_row(row)   # a pack/helper that isn't out: no row once gone
             self.render()
+        elif kind == "part_removed":
+            # removed with its main addon: not marked "uninstalled" (it comes back with it)
+            row = self._row(msg[1])
+            if row:
+                row.state = None
+                if _gone_row(row, self._installed(row.folder)[0]):
+                    self._drop_row(row)   # e.g. a beta walking map while betas are off
         elif kind == "remove_error":
             self.busy = False
             row = self._row(msg[1])
@@ -2156,7 +2272,10 @@ class App:
                     self.set_message(self.message_var.get())
                 else:
                     self.set_message("Installed: " + ", ".join(msg[1])
-                                     + ". " + errors.RELOAD + " to use them.")
+                                     + ". " + errors.RELOAD + " to use them."
+                                     + (" " + errors.GATHER_OFF_HINT
+                                        if self._gather_off_hint else ""))
+            self._gather_off_hint = False
             self.render()
             self.files.after_load()
 
@@ -2269,6 +2388,7 @@ class App:
             gather.salt(settings)
             config.save_settings(settings)
         self._gather_busy = True
+        self._gather_looked = True
         threading.Thread(target=gather.find_worker, daemon=True,
                          args=(self.queue, accounts, settings, self.check_game,
                                self._gather_stamp, self.gather_settle_s)).start()
@@ -2302,7 +2422,9 @@ class App:
             self._gather_stamp = None
             self._look_gather()
 
-    def close(self):
+    def close(self, finish_gather=True):
+        if self._gather_exit_since is not None:
+            return   # already closing; the hidden window goes once game data is done
         if self._dialog_busy():
             if getattr(self.backup_dialog, "saving", False):
                 # stop the Save zip... copy (its hidden part is removed); the app closes
@@ -2324,6 +2446,38 @@ class App:
             self._exit_since = time.monotonic()
             self.root.after(CLOSE_POLL_MS, self._close_when_stopped)
             return
+        if finish_gather and not self._gather_looked:
+            self._look_gather()   # closed before the first look (list still loading): look now
+        if finish_gather and self._gather_busy and gather.is_on(config.load_settings()):
+            # Game data is being read or sent (e.g. the app was only opened to update addons):
+            # hide the window at once and let it finish quietly, GATHER_CLOSE_WAIT at most.
+            self._save_geometry()
+            self._gather_exit_since = time.monotonic()
+            self.root.withdraw()
+            lock, self.instance_lock = self.instance_lock, None
+            if lock is not None:
+                lock.release()   # a new start opens its own window meanwhile
+            log.info("Closing: game data finishes first (hidden)")
+            self.root.after(CLOSE_POLL_MS, self._close_when_gathered)
+            return
+        self._close_now()
+
+    def _close_when_gathered(self):
+        """Close once the game data look/send has ended, the switch went off, or after
+        gather_close_wait (whatever wasn't sent goes at the next start; the server keeps
+        each page once)."""
+        if self.closed:
+            return
+        waited = time.monotonic() - self._gather_exit_since
+        if (self._gather_busy and waited < self.gather_close_wait
+                and gather.is_on(config.load_settings())):
+            try:
+                self.root.after(CLOSE_POLL_MS, self._close_when_gathered)
+            except tk.TclError:
+                pass
+            return
+        if self._gather_busy:
+            log.info("Closing before game data was done")
         self._close_now()
 
     def _close_when_stopped(self):
@@ -2473,13 +2627,39 @@ def _load_worker(q, check_game, location, allow_local, github_api=None, force=Tr
     q.put(msg)
 
 
+def _own_pick(row, parent_installed=False):
+    """A row only its own Install button installs (Install all / Update all leave it out
+    while not installed): a pack (has a parent) or a top-level stream entry such as the
+    Data Helper (tag_prefix): the player picks those themselves. A part of its parent
+    ("with_parent") is not one once its parent is installed (it goes in with it)."""
+    if _follows_parent(row) and parent_installed:
+        return False
+    return bool(row.parent or (row.addon is not None and row.addon.tag_prefix))
+
+
+def _gone_row(row, installed):
+    """A tag-prefixed row (pack, Data Helper, walking map) that is no longer installed and
+    has nothing to offer ("Not out yet", or "Beta only" while betas are off): its row goes,
+    as the next check would hide it anyway."""
+    return (not installed and row.addon is None and bool(row.tag_prefix)
+            and row.problem_kind in ("not_out", "beta_only"))
+
+
+def _follows_parent(row):
+    """A part of its parent ("with_parent", e.g. the guide's walking map): installed,
+    updated and removed together with it; never on its own without it."""
+    return bool(row.parent and row.with_parent)
+
+
 def _hidden_pack(addon, problem, shown_before, installed):
     """True for a tag-prefixed entry (a guide pack) that gets no row: not installed and not
     out yet ("not_out"), or not readable now and never shown before (so a first start while
-    offline doesn't list packs that may not exist yet)."""
+    offline doesn't list packs that may not exist yet). Only out as a beta ("beta_only",
+    i.e. betas are off): hidden too (with betas on it gets a normal row with the beta)."""
     if not addon.tag_prefix or problem is None or installed:
         return False
-    return getattr(problem, "kind", "") == "not_out" or addon.folder not in shown_before
+    kind = getattr(problem, "kind", "")
+    return kind in ("not_out", "beta_only") or addon.folder not in shown_before
 
 
 def _resort_worker(q, manifest, allow_local, github_api, show_betas):
@@ -2498,8 +2678,13 @@ def _resort_worker(q, manifest, allow_local, github_api, show_betas):
 def _install_worker(q, check_game, rows, addons_dir):
     """Thread: install rows one after another, reporting through q."""
     q.put(("game", _game_running(check_game)))
-    done_msgs = []
+    done_msgs, failed = [], set()
     for row in rows:
+        if row.parent and row.parent in failed:
+            # a pack/part never goes in without its main addon
+            failed.add(row.folder)
+            q.put(("error", row.folder, errors.parent_failed(row.name, row.parent_name or row.parent)))
+            continue
         q.put(("start", row.folder))
         try:
             def progress(done, total, folder=row.folder):
@@ -2509,15 +2694,33 @@ def _install_worker(q, check_game, rows, addons_dir):
             q.put(("done", row.folder, version))
         except Exception as e:
             log.exception("Install of %s failed", row.folder)
+            failed.add(row.folder)
             q.put(("error", row.folder, errors.install_message(e, row.name)))
     q.put(("finished", done_msgs))
 
 
-def _remove_worker(q, folder, name, addons_dir, guild_folders, send, where):
-    """Thread: remove one guild addon; ("removed", folder, where) or ("remove_error", ...)."""
+def _remove_worker(q, folder, name, addons_dir, guild_folders, send, where, parts=()):
+    """Thread: remove one guild addon, then its parts (("part_removed", folder) each);
+    ("removed", folder, where[, message]) or ("remove_error", ...). The parts only go once
+    the addon itself is gone; one that can't go is named in the message."""
     try:
         installer.remove(folder, addons_dir, guild_folders, send=send)
-        q.put(("removed", folder, where))
+        stuck = []
+        for part, part_name in parts:
+            try:
+                installer.remove(part, addons_dir, guild_folders, send=send)
+                q.put(("part_removed", part))
+            except Exception as e:
+                log.exception("Removing %s failed", part)
+                if getattr(e, "kind", "") == "partly":
+                    q.put(("part_removed", part))
+                else:
+                    stuck.append(part_name)
+        if stuck:
+            q.put(("removed", folder, where, errors.removed_message(name, where)
+                   + errors.part_remove_failed(stuck)))
+        else:
+            q.put(("removed", folder, where))
     except Exception as e:
         log.exception("Removing %s failed", folder)
         if getattr(e, "kind", "") == "partly":   # gone from the game; the rest is hidden

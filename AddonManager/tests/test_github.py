@@ -151,9 +151,12 @@ class Basics(unittest.TestCase):
         strip = lambda d: [(a["folder"], a["repo"]) for a in d["addons"]]
         self.assertEqual(strip(doc), strip(config.BUILTIN_LIST))
         self.assertEqual(doc["packs"], config.BUILTIN_LIST["packs"])   # packs exactly
+        self.assertEqual(doc["extras"], config.BUILTIN_LIST["extras"])   # extras exactly
         m = manifest.parse(json.dumps(doc), "https://example.invalid/addons.json")
         self.assertEqual([a.repo for a in m.addons], ["gettic/GuildHub", "gettic/All-in-One-Guide",
                                                    "gettic/All-in-One-Guide",
+                                                   "gettic/All-in-One-Guide",   # guide, 2 packs, walking map,
+                                                   "gettic/All-in-One-Guide",   # Data Helper
                                                    "gettic/All-in-One-Guide", "gettic/TaxiTime",
                                                    "gettic/NotePad", "gettic/OnlyFriends",
                                                    "gettic/MiniMap", "gettic/GearSet"])
@@ -496,6 +499,8 @@ class WithServer(unittest.TestCase):
             m = github.load_list(url, allow_local=True)
         self.assertEqual([a.repo for a in m.addons], ["gettic/GuildHub", "gettic/All-in-One-Guide",
                                                    "gettic/All-in-One-Guide",
+                                                   "gettic/All-in-One-Guide",   # guide, 2 packs, walking map,
+                                                   "gettic/All-in-One-Guide",   # Data Helper
                                                    "gettic/All-in-One-Guide", "gettic/TaxiTime",
                                                    "gettic/NotePad", "gettic/OnlyFriends",
                                                    "gettic/MiniMap", "gettic/GearSet"])
@@ -506,6 +511,8 @@ class WithServer(unittest.TestCase):
             m = github.load_list(config.DEFAULT_MANIFEST_URL)
             self.assertEqual([a.repo for a in m.addons], ["gettic/GuildHub", "gettic/All-in-One-Guide",
                                                    "gettic/All-in-One-Guide",
+                                                   "gettic/All-in-One-Guide",   # guide, 2 packs, walking map,
+                                                   "gettic/All-in-One-Guide",   # Data Helper
                                                    "gettic/All-in-One-Guide", "gettic/TaxiTime",
                                                    "gettic/NotePad", "gettic/OnlyFriends",
                                                    "gettic/MiniMap", "gettic/GearSet"])

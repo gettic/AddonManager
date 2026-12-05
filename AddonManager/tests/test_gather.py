@@ -63,14 +63,30 @@ def saved_file(pages, live=(), extra_module=""):
         "AllinOneGuideRecDB = {\n}\n")
 
 
-def write_saved(addons_dir, account, text):
+def write_saved(addons_dir, account, text, stem="AllinOneGuide"):
     client = os.path.dirname(os.path.dirname(addons_dir))
     sv = os.path.join(client, "WTF", "Account", account, "SavedVariables")
     os.makedirs(sv, exist_ok=True)
-    path = os.path.join(sv, "AllinOneGuide.lua")
+    path = os.path.join(sv, stem + ".lua")
     with open(path, "w", encoding="utf-8", newline="\n") as f:
         f.write(text)
     return path
+
+
+def helper_page(rid, filler="n=1"):
+    """A Data Helper page: the guide's layout with ad=h in the header (after h=1)."""
+    core = (f"AOGD1 rid={rid};h=1;ad=h;v=0.0.1;fac=H;cnt=1 AOGD1 k=camp;npc=80;m=1429;x=27;"
+            f"y=46;{filler}")
+    return f"{core} AOGD1 ck={reports.checksum(core)}"
+
+
+def helper_file(pages, live=()):
+    """The Data Helper's saved file: same layout under AllinOneGuideHelperDB."""
+    return saved_file(pages, live).replace("\nAllinOneGuideDB = {", "\nAllinOneGuideHelperDB = {")
+
+
+def write_helper(addons_dir, account, text):
+    return write_saved(addons_dir, account, text, stem="AllinOneGuideHelper")
 
 
 def accounts_dir(addons_dir):
@@ -226,6 +242,130 @@ class Reading(unittest.TestCase):
                          [("WoW account 1", [PAGE_A]), ("WoW account 2", [PAGE_B])])
         self.assertIsNone(gather.preview(self.accounts, lambda: True))
 
+    def test_helper_only(self):
+        """Only the Data Helper installed: its pages are found and sent like the guide's."""
+        h1, h2 = helper_page("hlpone11"), helper_page("hlptwo22")
+        write_helper(self.addons, "ACC1", helper_file([h1, h2]))
+        self.assertEqual(gather.read_all(self.accounts), [("ACC1", [h1, h2])])
+        found = gather.pending(self.accounts, self.settings)
+        self.assertEqual([p for _k, p in found], [[h1, h2]])
+        self.assertEqual(gather.preview(self.accounts, lambda: False),
+                         [("WoW account 1 - Data Helper", [h1, h2])])
+
+    def test_both_files_one_code_per_account(self):
+        """Guide + Helper in one account folder: one entry (one sender code), guide pages
+        first, a page id in both files once; each file its own list in the preview."""
+        h1 = helper_page("hlpone11")
+        write_saved(self.addons, "ACC1", saved_file([PAGE_A, PAGE_B]))
+        write_helper(self.addons, "ACC1", helper_file([h1, PAGE_A]))   # same rid twice
+        write_helper(self.addons, "ACC2", helper_file([helper_page("acc2only")]))
+        found = gather.pending(self.accounts, self.settings)
+        self.assertEqual(len(found), 2)
+        self.assertEqual(found[0][1], [PAGE_A, PAGE_B, h1])
+        self.assertEqual(len({k for k, _ in found}), 2)
+        self.assertEqual(found[0][0], gather.account_key(self.accounts, "ACC1",
+                                                         self.settings[gather.SALT_SETTING]))
+        self.assertEqual([lbl for lbl, _ in gather.preview(self.accounts, lambda: False)],
+                         ["WoW account 1", "WoW account 1 - Data Helper",
+                          "WoW account 2 - Data Helper"])
+
+    def test_wrong_global_not_read(self):
+        """Each file is read only under its own global: the guide's table inside the
+        Helper's file (or the Helper's inside the guide's) is never read."""
+        write_saved(self.addons, "ACC1", helper_file([PAGE_A]))             # guide file, Helper global
+        write_helper(self.addons, "ACC2", saved_file([PAGE_B]))             # Helper file, guide global
+        self.assertEqual(gather.read_all(self.accounts), [("ACC1", []), ("ACC2", [])])
+
+    def test_helper_removed_later(self):
+        """The Helper's file gone: the guide's pages still go, the sent ids are kept."""
+        h1 = helper_page("hlpone11")
+        write_saved(self.addons, "ACC1", saved_file([PAGE_A]))
+        path = write_helper(self.addons, "ACC1", helper_file([h1]))
+        (key, pages), = gather.pending(self.accounts, self.settings)
+        gather.give_sids(self.settings, [key])
+        gather.record(self.settings, [(key, [gather.page_rid(p) for p in pages], [])])
+        os.remove(path)
+        write_saved(self.addons, "ACC1", saved_file([PAGE_A, PAGE_B]))
+        self.assertEqual(gather.pending(self.accounts, self.settings), [(key, [PAGE_B])])
+        self.assertEqual(gather.accounts(self.settings)[key]["sent"], ["k3x9q2ab", "hlpone11"])
+
+    def test_unfinished_helper_file_waits_guide_file_goes(self):
+        write_saved(self.addons, "ACC1", saved_file([PAGE_A]))
+        write_helper(self.addons, "ACC1", helper_file([helper_page("hlpone11")])[:-30])
+        unfinished = []
+        found = gather.pending(self.accounts, self.settings, unfinished=unfinished)
+        self.assertEqual([p for _k, p in found], [[PAGE_A]])
+        self.assertTrue(unfinished and unfinished[0].endswith("AllinOneGuideHelper.lua"))
+
+    def test_two_full_rings_all_go(self):
+        """Both files full (2 x 30 pages): every page in one look, as consecutive batches of
+        the same account (no waiting for a file change)."""
+        guide = [make_page(f"g{i:02d}page") for i in range(30)]
+        helper = [helper_page(f"h{i:02d}page") for i in range(30)]
+        write_saved(self.addons, "ACC1", saved_file(guide))
+        write_helper(self.addons, "ACC1", helper_file(helper))
+        unfinished = []
+        found = gather.pending(self.accounts, self.settings, unfinished=unfinished)
+        self.assertEqual([p for _k, p in found], [guide, helper])
+        self.assertEqual(len({k for k, _p in found}), 1)
+        self.assertEqual(unfinished, [])
+        q = queue.Queue()
+        gather.find_worker(q, self.accounts, self.settings, lambda: False, settle_s=0)
+        msg = q.get_nowait()
+        self.assertEqual(len(msg[1]), 2)
+        self.assertTrue(msg[2])   # all of it found: stamp kept
+
+    def test_cap_per_look_rest_next_look(self):
+        """More than BATCHES_PER_LOOK batches (a damaged or odd file): the cap now, the key
+        listed so the next look reads again."""
+        pages = [make_page(f"p{i:03d}cap") for i in range(gather.MAX_PAGES * 5)]
+        write_saved(self.addons, "ACC1", saved_file(pages))
+        unfinished = []
+        found = gather.pending(self.accounts, self.settings, unfinished=unfinished)
+        self.assertEqual(len(found), gather.BATCHES_PER_LOOK)
+        self.assertEqual(unfinished, [found[0][0]])
+
+    def test_settle_only_for_fresh_files(self):
+        """Files written long ago (the usual start) are read at once; a file written just
+        now waits settle_s first."""
+        path = write_saved(self.addons, "ACC1", saved_file([PAGE_A]))
+        old = time.time() - 60
+        os.utime(path, (old, old))
+        slept = []
+        q = queue.Queue()
+        gather.find_worker(q, self.accounts, self.settings, lambda: False, settle_s=5,
+                           sleep=slept.append)
+        self.assertEqual((slept, len(q.get_nowait()[1])), ([], 1))
+        write_saved(self.addons, "ACC1", saved_file([PAGE_A, PAGE_B]))   # just written
+        gather.find_worker(q, self.accounts, self.settings, lambda: False, settle_s=5,
+                           sleep=slept.append)
+        self.assertEqual(slept, [5])
+        self.assertEqual(len(q.get_nowait()[1]), 1)
+
+    def test_over_skips_the_accounts_next_batches(self):
+        sends = []
+
+        def fake(url, sid, pages, allow_local):
+            sends.append((sid, len(pages)))
+            return ("ok", [], [gather.page_rid(p) for p in pages]) if sid == "s1" else \
+                ("ok", [gather.page_rid(p) for p in pages], [])
+        q = queue.Queue()
+        with mock.patch.object(gather, "send_batch", side_effect=fake):
+            gather.send_worker(q, "x", [("k1", "s1", [PAGE_A]), ("k1", "s1", [PAGE_B]),
+                                        ("k2", "s2", [PAGE_B])], True, lambda: True)
+        self.assertEqual(sends, [("s1", 1), ("s2", 1)])
+        msg = q.get_nowait()
+        self.assertEqual((msg[2], msg[3]), (1, False))
+
+    def test_reports_never_read_the_helper_file(self):
+        """tos H1: the guide reports' path (which also runs while WoW is open) never looks at
+        or opens the Data Helper's file."""
+        path = write_helper(self.addons, "ACC1", helper_file([helper_page("hlpone11")]))
+        self.assertNotIn("AllinOneGuideHelper", reports.ADDONS.values())
+        self.assertNotIn(path, reports.stamp(self.accounts))
+        with mock.patch.object(reports, "_read", side_effect=AssertionError("opened")):
+            self.assertEqual(reports.pending(self.accounts), [])
+
     def test_forget_sids(self):
         s = {}
         gather.give_sids(s, ["k1", "k2"])
@@ -234,14 +374,22 @@ class Reading(unittest.TestCase):
         accs = gather.accounts(s)
         self.assertNotIn("sid", accs["k1"])
         self.assertEqual(accs["k1"]["sent"], ["r1"])
-        gather.record(s, [("k1", ["r2"], [])])   # after off: nothing kept
-        self.assertEqual(gather.accounts(s)["k1"]["sent"], ["r1"])
+        gather.record(s, [("k1", ["r2"], ["r3"])])   # after off: taken ids kept, no wait
+        self.assertEqual(gather.accounts(s)["k1"]["sent"], ["r1", "r2"])
+        self.assertNotIn("wait", gather.accounts(s)["k1"])
+        self.assertNotIn("sid", gather.accounts(s)["k1"])
+        gather.record(s, [("unknown", ["r9"], [])])   # an account never seen: nothing made
+        self.assertNotIn("unknown", gather.accounts(s))
 
 
 class _Handler(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
         srv = self.server
+        if srv.hook:
+            srv.hook(len(srv.requests))
+        if srv.delay:
+            time.sleep(srv.delay)
         srv.requests.append({"path": self.path, "body": body, "headers": dict(self.headers)})
         if srv.status != 200:
             self.send_response(srv.status)
@@ -273,6 +421,7 @@ class Server:
         self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
         self.httpd.requests, self.httpd.status = [], 200
         self.httpd.over_after, self.httpd.count = None, 0
+        self.httpd.delay, self.httpd.hook = 0, None
         self.url = f"http://127.0.0.1:{self.httpd.server_address[1]}/data"
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
 
@@ -531,19 +680,214 @@ class WindowTests(unittest.TestCase):
         self.assertEqual(self.server.requests, [])
         self.assertNotIn(gather.SALT_SETTING, config.load_settings())
 
+    def test_both_files_full_all_sent_with_one_code(self):
+        """Guide + Data Helper in one account, both rings full: every page goes over the
+        looks (none waits for a file change), all with the same sender code."""
+        guide = [make_page(f"g{i:02d}page") for i in range(30)]
+        helper = [helper_page(f"h{i:02d}page") for i in range(30)]
+        write_saved(self.addons, "ACC1", saved_file(guide))
+        write_helper(self.addons, "ACC1", helper_file(helper))
+        app = self.make_app()
+        self.pump(app, until=lambda: self.server.requests)
+        for _ in range(3):
+            if len(self.sent_pages()) >= 60:
+                break
+            app._look_gather()   # the app's next timed look
+            self.pump(app, until=lambda: len(self.sent_pages()) >= 60)
+        self.assertEqual(self.sent_pages(), guide + helper)
+        self.assertEqual(len({b["sid"] for b in self.server.payloads()}), 1)
+        app._look_gather()   # nothing left: no more requests
+        self.pump(app)
+        self.assertEqual(len(self.sent_pages()), 60)
+
+    def closed_within(self, app, seconds):
+        """Pump until the app's window is gone; -> seconds it took."""
+        start = time.time()
+        while not app.closed and time.time() - start < seconds:
+            try:
+                self.root.update()
+            except tk.TclError:
+                break
+            time.sleep(0.02)
+        self.assertTrue(app.closed)
+        return time.time() - start
+
+    def test_quick_open_and_close_still_sends(self):
+        """Opened only to update addons and closed at once: the window hides right away and
+        every waiting page (both files, 60+) still goes before the app ends."""
+        guide = [make_page(f"g{i:02d}quik") for i in range(30)]
+        helper = [helper_page(f"h{i:02d}quik") for i in range(31)]
+        for path, pages in ((write_saved(self.addons, "ACC1", saved_file(guide)), guide),
+                            (write_helper(self.addons, "ACC1", helper_file(helper)), helper)):
+            os.utime(path, (time.time() - 60,) * 2)   # the game closed a minute ago
+        app = self.make_app()
+        app.gather_settle_s = 5   # the real wait: skipped for files not written just now
+        self.root.update()
+        self.server.httpd.delay = 0.3
+        deadline = time.time() + 10
+        while not app._gather_busy and time.time() < deadline:
+            self.root.update()
+            time.sleep(0.01)
+        self.assertTrue(app._gather_busy)
+        app.close()
+        self.assertFalse(app.closed)
+        self.assertEqual(self.root.state(), "withdrawn")   # hidden at once
+        self.closed_within(app, 10)
+        self.assertEqual(self.sent_pages(), guide + helper)
+        (entry,) = gather.accounts(config.load_settings()).values()
+        self.assertEqual(len(entry["sent"]), 61)   # recorded before the end: not sent again
+
+    def test_closed_before_the_first_look_still_sends(self):
+        """Closed while the addon list is still loading (no look yet): a look starts at
+        close, hidden, and the pages go."""
+        path = write_saved(self.addons, "ACC1", saved_file([PAGE_A, PAGE_B]))
+        os.utime(path, (time.time() - 60,) * 2)
+        app = self.make_app()
+        app.gather_settle_s = 5
+        self.assertFalse(app._gather_looked)
+        app.close()
+        self.assertEqual(self.root.state(), "withdrawn")
+        self.closed_within(app, 10)
+        self.assertEqual(self.sent_pages(), [PAGE_A, PAGE_B])
+
+    def test_close_mid_upload_never_waits_past_the_limit(self):
+        write_saved(self.addons, "ACC1", saved_file([PAGE_A, PAGE_B]))
+        app = self.make_app()
+        app.gather_close_wait = 1.0
+        self.server.httpd.delay = 4
+        self.pump(app, until=lambda: app._gather_busy and self.server.requests == [], timeout=2)
+        deadline = time.time() + 10
+        while not app._gather_busy and time.time() < deadline:
+            self.root.update()
+            time.sleep(0.01)
+        app.close()
+        took = self.closed_within(app, 5)
+        self.assertLess(took, 3)
+
+    def test_close_when_switched_off_or_idle_is_at_once(self):
+        write_saved(self.addons, "ACC1", saved_file([PAGE_A]))
+        app = self.make_app()
+        self.pump(app, until=lambda: self.server.requests)   # all sent: idle
+        app.close()
+        self.assertTrue(app.closed)
+        self.root = tk.Tk()
+        self.root.withdraw()
+        write_saved(self.addons, "ACC1", saved_file([PAGE_A, PAGE_B]))
+        app = self.make_app()
+        self.server.httpd.delay = 3
+        deadline = time.time() + 10
+        while not app._gather_busy and time.time() < deadline:
+            self.root.update()
+            time.sleep(0.01)
+        s = config.load_settings()
+        s[gather.ON_SETTING] = False
+        config.save_settings(s)
+        app.close()
+        self.assertTrue(app.closed)   # switched off: never waits
+
+    def test_switch_off_mid_send_stops_the_rest(self):
+        """Switched off between two batches (two accounts): the second never goes, even
+        while the app is closing."""
+        write_saved(self.addons, "ACC1", saved_file([PAGE_A]))
+        write_saved(self.addons, "ACC2", saved_file([PAGE_B]))
+
+        def off(n):
+            if n == 0:
+                s = config.load_settings()
+                s[gather.ON_SETTING] = False
+                gather.forget_sids(s)   # what the Settings switch does
+                config.save_settings(s)
+        self.server.httpd.hook = off
+        app = self.make_app()
+        self.pump(app, until=lambda: self.server.requests)
+        self.pump(app)
+        self.assertEqual(len(self.server.requests), 1)
+        # tester bug 2: the page the server took is remembered (no code kept), so switching
+        # on again doesn't send it twice
+        accs = gather.accounts(config.load_settings())
+        taken = self.sent_pages()
+        self.assertEqual(sorted(r for e in accs.values() for r in e["sent"]),
+                         [gather.page_rid(p) for p in taken])
+        self.assertFalse(any("sid" in e for e in accs.values()))
+        app.gather_var.set(True)
+        app.toggle_gather()
+        self.pump(app, until=lambda: len(self.server.requests) >= 2)
+        self.pump(app)
+        self.assertEqual(sorted(self.sent_pages()), sorted([PAGE_A, PAGE_B]))   # each once
+
+    def test_game_started_during_the_send(self):
+        """WoW starts while pages already read are being sent: they still go (nothing is
+        read again), and the next look reads nothing while the game runs."""
+        write_saved(self.addons, "ACC1", saved_file([PAGE_A]))
+        write_saved(self.addons, "ACC2", saved_file([PAGE_B]))
+
+        def game_on(n):
+            self.game = True
+        self.server.httpd.hook = game_on
+        app = self.make_app()
+        self.pump(app, until=lambda: len(self.server.requests) >= 2)
+        self.assertEqual(sorted(self.sent_pages()), sorted([PAGE_A, PAGE_B]))
+        write_saved(self.addons, "ACC1", saved_file([PAGE_A, make_page("whilegame")]))
+        with mock.patch.object(reports, "_open_shared", side_effect=AssertionError("opened")):
+            app._look_gather()
+            self.pump(app)
+        self.assertEqual(len(self.server.requests), 2)
+
+    def test_helper_only_sent(self):
+        h1 = helper_page("hlpone11")
+        write_helper(self.addons, "ACC1", helper_file([h1]))
+        app = self.make_app()
+        self.pump(app, until=lambda: self.server.requests)
+        self.assertEqual(self.sent_pages(), [h1])
+
     def test_preview_shows_the_exact_pages(self):
         write_saved(self.addons, "ACC1", saved_file([PAGE_A, PAGE_B]))
+        h1 = helper_page("hlpone11")
+        write_helper(self.addons, "ACC1", helper_file([h1]))
         app = self.make_app(data_url="")
         self.pump(app)
         app.open_settings(show=False)
         dialog = app.open_game_data(show=False)
         self.assertIsInstance(dialog, gather_ui.GameDataDialog)
         self.pump(app, until=lambda: dialog.pages is not None)
-        self.assertEqual(dialog.page_lines(), [PAGE_A, PAGE_B])
+        self.assertEqual(dialog.page_lines(), [PAGE_A, PAGE_B, h1])
         text = dialog.text.get("1.0", "end")
         for part in (gather_ui.NEVER, gather_ui.IP, gather_ui.SENDER, gather_ui.RIGHTS,
-                     "group size (a number)", "WoW account 1"):
+                     "group size (a number)", "WoW account 1\n",
+                     "WoW account 1 - Data Helper\n", "All-in-One Guide or its Data Helper",
+                     "(All-in-One Guide only)", "how creatures react to you",
+                     # rev 8 kinds (AG plans\data-gaps\keys.md), in plain words
+                     "quest types", "which quests a giver offers you", "vanished quests",
+                     "deaths and their cause", "how far they notice and chase you",
+                     "battleground results (win or loss, honor, length)",
+                     "flights and their cost", "boats and teleports",
+                     "places you got stuck", "holiday events",
+                     "the server's reset times", "talent choices", "speed and riding skill",
+                     "currency gains", "mounts, toys, pets and recipes you learn",
+                     "resurrection sickness",
+                     # tos W1-W8 (plans\guide-data-helper\tos-release.md)
+                     "and which of them you've done",
+                     "the routes you walk, ride or swim (rough map squares, no times)",
+                     "indoors or under water", "hearthstone cooldown",
+                     "rare mob, treasure and map markers",
+                     "vendors, trainers and services with their prices",
+                     "abilities of beasts you tame",
+                     "how often you enter dungeons, raids or battlegrounds"):
             self.assertIn(part, text)
+        # the "- ..." lines are whole lines in the box (each starts on its own line)
+        for start in ("- quests:", "- creatures and loot:", "- places and travel:",
+                      "- the guide (All-in-One Guide only):", "- errors from either addon;",
+                      "- you:"):
+            self.assertIn("\n" + start, text)
+        # ui look check 6: a pointer to the pages first; account labels not in heading gold
+        self.assertTrue(text.startswith(gather_ui.POINTER + "\n"))
+        for label in ("WoW account 1", "WoW account 1 - Data Helper"):
+            at = text.index(label + "\n", text.index(gather_ui.PAGES_HEAD))
+            tags = dialog.text.tag_names(f"1.0 + {at} chars")
+            self.assertIn("account", tags)
+            self.assertNotIn("head", tags)
+        self.assertNotEqual(dialog.text.tag_cget("account", "foreground"),
+                            dialog.text.tag_cget("head", "foreground"))
         self.assertNotIn("ACC1", text)
         dialog.close()
         self.game = True

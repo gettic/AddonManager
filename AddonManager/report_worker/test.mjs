@@ -421,7 +421,7 @@ class FakeDataDB {
 }
 
 function dataEnv(extra = {}) {
-  return { DB: new FakeDB(), DATA: new FakeDataDB(), DATA_SID_CAP: "120", DATA_CAP: "800", ...extra };
+  return { DB: new FakeDB(), DATA: new FakeDataDB(), DATA_SID_CAP: "120", DATA_CAP: "2000", ...extra };
 }
 
 function dataRequest(body, type = "application/json") {
@@ -447,11 +447,74 @@ test("data: pages from the addon pass the checks", () => {
   assert.equal(checkPage(page("u5", "k=camp;noequals")), null, "no value");
   assert.equal(checkPage(LINE_A), null, "a report line isn't a page");
   // the addon's DB\Serializer.lua kinds.D1, in order (printed by LuaJIT from the addon's file)
-  const ADDON_D1 = "rid,h,v,b,fac,cls,race,realm,loc,day,cnt,k,q,npc,obj,ins,from,m,x,y,c,n,xp,mo,pl,ql,it,loot," +
+  const ADDON_D1 = "rid,h,ad,v,b,fac,cls,race,realm,loc,day,cnt,k,q,npc,obj,ins,from,m,x,y,c,n,xp,mo,pl,ql,it,loot," +
     "got,cu,sh,gray,cloth,herb,ore,pk,s,t,fn,tn,sec,lo,hi,cl,fa,gain,sp,sk,lv,dif,tries,ups,sv,rc,sup,min,boss,qs,pz," +
     "pn,dd,gs,gx,rt,gph,e,st,skp,und,nd,bk,spc,ns,hs,fl,wk,hr,mt,sw,ft,dev,pct,rd,kv,ms,rf,uk,on,fe,msg,at,stk,tt,nq," +
-    "oi,why,ch,sz,ct,cf,ml,hc,cn,cb,eq,stt,am,qcu,vcu,dcu,mcu,gv,sks,ck";
+    "oi,why,ch,sz,ct,cf,ml,hc,cn,cb,eq,stt,am,qcu,vcu,dcu,mcu,gv,sks,re,ca,ea,pv,af," +
+    "ed,cs,its,sps,rg,tnd,pa,pb,zb,dz,ma,mb,ia,ib,wt,hp,db,ps,sb,av,ac,tg,el,gz,rp,fq,ot,aq,en,od,ty,lid,iq,tr,pt," +
+    "nn,rk,cy,ni,vi,vt,ap,ev,wn,hon,dc,rsd,rsw,ck";
   assert.equal([...D1_KEYS].join(","), ADDON_D1, "the addon's D1 list (DB\\Serializer.lua)");
+});
+
+test("data: rev 8 kinds pass; rsd/rsw only in the header and only in their exact form", () => {
+  const pg = (rid, header, recs) => {
+    const core = `AOGD1 rid=${rid};h=1;${header}v=0.4.0;cnt=${recs.length}` + recs.map((r) => ` AOGD1 ${r}`).join("");
+    return `${core} AOGD1 ck=${adler32(core)}`;
+  };
+  // one record per new kind, with the fields AG's plans\data-gaps\keys.md lists for it
+  const recs = [
+    "k=walk;m=1429;ed=27046/f3:r1,27047/s2;n=1", "k=ind;m=1429;cs=27046:4/i2,27047/o1;n=1",
+    "k=door;m=1429;pa=27046;pb=27047;zb=4;n=1", "k=wat;m=1429;cs=27046/bs3;n=1",
+    "k=ledge;m=1429;pa=27046;pb=27047;dz=3;zb=6;n=1", "k=stuck;m=1429;pa=27046;zb=2;n=1",
+    "k=ride;ma=0;mb=1;pa=27046;pb=27047;ia=0;ib=1;wt=45;sec=120;n=1", "k=tele;sp=3561;ma=0;mb=1;x=27;y=46;n=1",
+    "k=fcost;fn=2;tn=4;cu=120;hp=2;n=1", "k=hcd;it=6948;sec=3600;n=1", "k=gwp;q=783;m=1429;mb=1429;x=27;y=46;n=1",
+    "k=aggro;npc=38;pl=5;ml=6;db=2;n=1", "k=chase;npc=38;db=3;n=1", "k=pack;npc=38;m=1429;ps=3;n=1",
+    "k=mspd;rd=75;sb=16;n=1", "k=vig;vi=12;vt=3;npc=38;m=1429;x=27;y=46;n=1", "k=apoi;ap=5;m=1429;x=27;y=46;n=1",
+    "k=hday;ev=181;n=1", "k=ofl;npc=80;pl=5;av=783.7;ac=5261;m=1429;n=1", "k=qtag;q=783;tg=1;el=2;gz=12;rp=0;fq=1;n=1",
+    "k=qobj;q=783;ot=monster:2,item:1;n=1", "k=qpoi;q=783;m=1429;x=27;y=46;n=1", "k=qgone;npc=80;q=783;pl=5;aq=2;n=1",
+    "k=qwait;q=783;sec=30;n=1", "k=ldrop;npc=38;its=752/n3;n=1", "k=bkill;ins=36;en=1;npc=639;od=2;min=14;m=1581;x=40;y=50;n=1",
+    "k=yield;obj=1731;sk=1;m=1429;its=2770/n1q3;loot=1;n=1", "k=open;from=5523;sp=6247;its=1/n1;loot=3;n=1",
+    "k=learn;ty=m;lid=458;from=5655;npc=384;pl=40;m=1429;n=1", "k=vlist;npc=54;m=1429;its=2488:24:l:i1234x2+c1x5,2490:30;n=1",
+    "k=svc;ty=rp;npc=54;m=1429;x=27;y=46;n=1", "k=tsp;npc=911;sps=100:4:1:10;n=1", "k=rcp;sp=2149;it=2302;iq=1;rg=2318:1;n=1",
+    "k=ttree;tr=1;pt=1;tnd=1:5:12282:1:1:.:;n=1", "k=tpick;tr=1;nn=1;rk=1;pl=10;spc=71;n=1", "k=cur;cy=1901;pl=60;gain=20;n=1",
+    "k=rsick;pl=12;sec=0;n=1", "k=rcap;npc=1;fa=72;pl=20;n=1", "k=ptame;npc=1126;sps=17253.2649;pl=12;n=1",
+    "k=icap;pl=60;ni=4;min=50;n=1", "k=bg;ins=489;pl=19;min=18;wn=1;hon=120;n=1", "k=death;npc=38;dc=w;n=1",
+  ];
+  assert.equal(recs.length, 42);   // the 41 new kinds + death's new field
+  assert.equal(checkPage(pg("rev8all", "rsd=4;rsw=2:4;", recs)), "rev8all");
+  assert.equal(checkPage(pg("rev8hl", "ad=h;rsd=0;rsw=0:23;", recs.slice(0, 3))), "rev8hl", "helper page too");
+  // header-only: rsd 0-23, rsw weekday 0-6 : hour 0-23
+  for (const [h, why] of [["rsd=24;", "hour 24"], ["rsd=-1;", "negative"], ["rsd=04;", "leading zero"],
+    ["rsd=;", "empty"], ["rsd=4.5;", "fraction"], ["rsw=7:4;", "weekday 7"], ["rsw=2:24;", "hour 24"],
+    ["rsw=2;", "no hour"], ["rsw=2:4:1;", "extra part"], ["rsw=a:4;", "letter"], ["rsd=4;rsd=4;", "twice"]]) {
+    assert.equal(checkPage(pg("bad8", h, recs.slice(0, 1))), null, why);
+  }
+  // edges AG writes (integers, no leading zeros): rsd 0 and 23, rsw 0:0 and 6:23; unknown = left out
+  for (const h of ["rsd=0;", "rsd=23;", "rsw=0:0;", "rsw=6:23;", "rsd=0;rsw=6:0;", "rsd=23;rsw=0:23;", ""]) {
+    assert.equal(checkPage(pg("edge8", h, recs.slice(0, 1))), "edge8", h || "no reset fields");
+  }
+  for (const h of ["rsd=00;", "rsw=0:00;", "rsw=00:4;", "rsw=6:024;", "rsd=+4;", "rsd= 4;", "rsw=1 :2;"]) {
+    assert.equal(checkPage(pg("zero8", h, recs.slice(0, 1))), null, h);
+  }
+  assert.equal(checkPage(pg("bad9", "", ["k=walk;m=1429;rsd=4;n=1"])), null, "rsd in a record");
+  assert.equal(checkPage(pg("bad10", "", ["k=walk;m=1429;rsw=1:2;n=1"])), null, "rsw in a record");
+  // k= values are not checked: a future kind passes with known fields
+  assert.equal(checkPage(pg("newkind", "", ["k=futurekind;npc=1;n=1"])), "newkind");
+});
+
+test("data: Data Helper pages (header ad=h) pass, ad anywhere else or another value doesn't", () => {
+  const helper = (rid, header, rec) => {
+    const core = `AOGD1 rid=${rid};h=1;${header}v=0.0.1;cnt=1 AOGD1 ${rec}`;
+    return `${core} AOGD1 ck=${adler32(core)}`;
+  };
+  assert.equal(checkPage(helper("hlp1", "ad=h;", "k=camp;npc=80")), "hlp1");
+  assert.equal(checkPage(helper("hlp2", "", "k=camp;npc=80")), "hlp2", "no ad = the guide");
+  assert.equal(checkPage(helper("hlp3", "ad=g;", "k=camp;npc=80")), null, "other value");
+  assert.equal(checkPage(helper("hlp4", "ad=;", "k=camp;npc=80")), null, "empty value");
+  assert.equal(checkPage(helper("hlp5", "ad=h;ad=h;", "k=camp;npc=80")), null, "twice");
+  assert.equal(checkPage(helper("hlp6", "", "k=camp;ad=h")), null, "in a record");
+  assert.equal(checkPage(helper("hlp7", "ad=h;", "k=react;npc=80;re=2;ca=1;ea=1;pv=0;af=1")), "hlp7",
+    "react fields");
 });
 
 test("data: stored with sid + day only, each page once", async () => {
@@ -512,9 +575,9 @@ test("data: D1 down 503; rate limit 429", async () => {
   assert.equal((await postData(e2, { v: 1, sid: SID, pages: [PAGE_A] })).status, 429);
 });
 
-test("data: the cron deletes raw pages older than 183 days, once a day at 03:00 UTC", async () => {
+test("data: the cron deletes raw pages older than 75 days, once a day at 03:00 UTC", async () => {
   const e = dataEnv();
-  assert.equal(CLEAN_SQL, "DELETE FROM gather_pages WHERE day < date('now', '-183 days')");
+  assert.equal(CLEAN_SQL, "DELETE FROM gather_pages WHERE day < date('now', '-75 days')");
   assert.equal(await cleanUp(e, Date.UTC(2026, 10, 26, 2, 30)), false);
   assert.equal(await cleanUp(e, Date.UTC(2026, 10, 26, 3, 30)), false);
   await worker.scheduled({ scheduledTime: Date.UTC(2026, 10, 26, 3, 0) }, e);

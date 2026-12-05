@@ -50,6 +50,8 @@ class Addon:
     stable_version: str = ""  # newest normal GitHub release's version (even when a beta is offered)
     tag_prefix: str = ""   # only the repo's releases tagged <prefix>v<version> (a guide pack)
     parent: str = ""       # folder of the addon this one belongs under (shown indented)
+    after: str = ""        # top-level row placed right after this folder's row and its children
+    with_parent: bool = False   # a part of its parent: installed, updated and removed with it
 
 
 @dataclass
@@ -76,7 +78,7 @@ def is_safe_prefix(prefix):
 def order_children(addons):
     """addons with each one that has a parent moved right after its parent (and after
     its earlier siblings); a parent that isn't in the list, or has a parent itself, is
-    dropped (the row is shown flat)."""
+    dropped (the row is shown flat). Then top-level rows with `after` are moved (_place_after)."""
     by_folder = {a.folder.lower(): a for a in addons}
     out, children = [], {}
     for a in addons:
@@ -88,10 +90,33 @@ def order_children(addons):
         if p is not None:
             a.parent = p.folder
             children.setdefault(p.folder, []).append(a)
-    for a in addons:
-        if not a.parent:
-            out.append(a)
-            out.extend(children.get(a.folder, []))
+    families = [[a] + children.get(a.folder, []) for a in addons if not a.parent]
+    return [a for fam in _place_after(families) for a in fam]
+
+
+def _place_after(families):
+    """[[top, children...], ...] with each family whose top has `after` moved right after
+    that folder's family (movers keep their order). A target that isn't a top-level row,
+    is the row itself, or is placed by `after` too, is dropped (the row stays where it is)."""
+    tops = {fam[0].folder.lower(): fam[0] for fam in families}
+    movers = []
+    for fam in families:
+        top = fam[0]
+        if not top.after:
+            continue
+        target = tops.get(top.after.lower())
+        if target is None or target is top or target.after:
+            log.warning("Addon %s: after %r not usable", top.folder, top.after)
+            top.after = ""
+            continue
+        top.after = target.folder
+        movers.append(fam)
+    out = [fam for fam in families if not any(fam is m for m in movers)]
+    for fam in movers:
+        at = next(i for i, f in enumerate(out) if f[0].folder == fam[0].after)
+        while at + 1 < len(out) and out[at + 1][0].after == fam[0].after:
+            at += 1   # after earlier movers with the same target
+        out.insert(at + 1, fam)
     return out
 
 
@@ -138,8 +163,11 @@ def parse(data, base_url, allow_local=False):
     # "packs": entries old app versions never see (they only read "addons"), e.g. the
     # guide packs released from the guide's repo with their own tag prefix.
     packs = doc.get("packs") if isinstance(doc.get("packs"), list) else []
+    # "extras": read only by versions after v0.24.0 (which ignores unknown keys), for entries
+    # it must never see, e.g. the guide's Data Helper (v0.24.0's Install all would add it).
+    extras = doc.get("extras") if isinstance(doc.get("extras"), list) else []
     addons, seen, streams = [], set(), set()
-    for entry in doc["addons"] + packs:
+    for entry in doc["addons"] + packs + extras:
         addon = _parse_addon(entry, base_url, allow_local)
         if addon is None:
             continue
@@ -181,10 +209,13 @@ def _parse_addon(entry, base_url, allow_local):
             log.warning("Addon %s skipped: bad tag prefix %r", folder, prefix)
             return None
         parent = entry.get("parent")
+        after = entry.get("after")
         return Addon(folder=folder, name=str(entry.get("name") or folder), version="", url="",
                      description=str(entry.get("description") or ""), repo=repo,
                      tag_prefix=prefix or "",
-                     parent=parent if is_safe_folder(parent) else "")
+                     parent=parent if is_safe_folder(parent) else "",
+                     after=after if is_safe_folder(after) else "",
+                     with_parent=entry.get("with_parent") is True and is_safe_folder(parent))
     if not isinstance(version, str) or not _VERSION_RE.fullmatch(version.strip()):
         log.warning("Addon %s skipped: bad version %r", folder, version)
         return None

@@ -334,7 +334,7 @@ export async function retry(env) {
 // All-in-One Guide's sealed "AOGD1" pages, sent by the Addon Manager (am\gather.py) while WoW
 // is closed. Stored in a PRIVATE D1 database (binding DATA, data_schema.sql): rid, sid, page and
 // the UTC day only. Never published: only merged facts go into the guide packs. Raw pages are
-// deleted after 183 days (cleanUp, from the cron). No IP, headers, user agent or request.cf.
+// deleted after 75 days (cleanUp, from the cron). No IP, headers, user agent or request.cf.
 //
 //   POST /data  {"v": 1, "sid": "<12 a-z0-9>", "pages": ["AOGD1 rid=...", ...]}  (<= 30 pages)
 //     200 {"took": [...], "dup": [...], "bad": [...], "over": [...]}  (page ids)
@@ -346,17 +346,31 @@ const PAGE_MAX = 3000;
 const PAGES_MAX = 30;
 const PAGE_RE = /^AOGD1 rid=([a-z0-9]+);h=1;[A-Za-z0-9 .,:_\/+()'!?\-%=;]+ AOGD1 ck=([0-9a-f]{8})$/;
 const SID_RE = /^[a-z0-9]{12}$/;
-const KEEP_DAYS = 183;
+const KEEP_DAYS = 75;   // raw game data pages only (2000 a day x 3 KB x 75 = ~450 MB, under the free 500 MB)
 // The page's field names: All-in-One Guide's DB\Serializer.lua kinds.D1 (keep the same).
 export const D1_KEYS = new Set([
-  "rid", "h", "v", "b", "fac", "cls", "race", "realm", "loc", "day", "cnt", "k", "q", "npc", "obj", "ins", "from", "m",
+  "rid", "h", "ad", "v", "b", "fac", "cls", "race", "realm", "loc", "day", "cnt", "k", "q", "npc", "obj", "ins", "from", "m",
   "x", "y", "c", "n", "xp", "mo", "pl", "ql", "it", "loot", "got", "cu", "sh", "gray", "cloth", "herb", "ore", "pk", "s",
   "t", "fn", "tn", "sec", "lo", "hi", "cl", "fa", "gain", "sp", "sk", "lv", "dif", "tries", "ups", "sv", "rc", "sup",
   "min", "boss", "qs", "pz", "pn", "dd", "gs", "gx", "rt", "gph",
   "e", "st", "skp", "und", "nd", "bk", "spc", "ns", "hs", "fl", "wk", "hr", "mt", "sw", "ft", "dev", "pct", "rd", "kv",
   "ms", "rf", "uk", "on", "fe", "msg", "at", "stk", "tt", "nq", "oi", "why", "ch", "sz", "ct", "cf", "ml", "hc", "cn",
-  "cb", "eq", "stt", "am", "qcu", "vcu", "dcu", "mcu", "gv", "sks", "ck",
+  "cb", "eq", "stt", "am", "qcu", "vcu", "dcu", "mcu", "gv", "sks", "re", "ca", "ea", "pv", "af",
+  // rev 8 (Data\GatherFacts.lua and more: walk paths, doors, vendors, trainers, talents, ...)
+  "ed", "cs", "its", "sps", "rg", "tnd", "pa", "pb", "zb", "dz", "ma", "mb", "ia", "ib", "wt", "hp", "db", "ps", "sb", "av",
+  "ac", "tg", "el", "gz", "rp", "fq", "ot", "aq", "en", "od", "ty", "lid", "iq", "tr", "pt", "nn", "rk", "cy", "ni", "vi",
+  "vt", "ap", "ev", "wn", "hon", "dc", "rsd", "rsw", "ck",
 ]);
+// Header-only keys and the exact values they may hold (anywhere else, or another value = the
+// whole page is refused): ad = which addon recorded the page ("h" = the All-in-One Guide Data
+// Helper; missing = the guide); rsd = the daily reset hour (UTC 0-23); rsw = the weekly reset
+// "weekday:hour" (UTC, weekday 0 = Sunday .. 6).
+const HOUR = "(?:[0-9]|1[0-9]|2[0-3])";
+const HEADER_ONLY = {
+  ad: /^h$/,
+  rsd: new RegExp(`^${HOUR}$`),
+  rsw: new RegExp(`^[0-6]:${HOUR}$`),
+};
 const VALUE_RE = /^[A-Za-z0-9 .,:_\/+()'!?\-%]*$/;
 
 // The page's id when it is a whole, unchanged page with known fields only; else null.
@@ -369,13 +383,14 @@ export function checkPage(page) {
   // header + records, each "AOGD1 key=value;key=value"
   const parts = core.split(" AOGD1 ");
   parts[0] = parts[0].slice("AOGD1 ".length);
-  for (const part of parts) {
+  for (let i = 0; i < parts.length; i++) {
     const seen = new Set();
-    for (const field of part.split(";")) {
+    for (const field of parts[i].split(";")) {
       const eq = field.indexOf("=");
       if (eq < 1) return null;
       const key = field.slice(0, eq);
       if (!D1_KEYS.has(key) || key === "ck" || seen.has(key) || !VALUE_RE.test(field.slice(eq + 1))) return null;
+      if (Object.hasOwn(HEADER_ONLY, key) && (i !== 0 || !HEADER_ONLY[key].test(field.slice(eq + 1)))) return null;
       seen.add(key);
     }
   }
@@ -404,7 +419,7 @@ export async function takeData(env, data) {
   }
   const day = today();
   const sidCap = Number.parseInt(env.DATA_SID_CAP || "120", 10) || 120;
-  const cap = Number.parseInt(env.DATA_CAP || "800", 10) || 800;
+  const cap = Number.parseInt(env.DATA_CAP || "2000", 10) || 2000;
   try {
     if (await env.DATA.prepare("SELECT 1 FROM blocked_sids WHERE sid = ?1").bind(data.sid).first()) {
       out.bad.push(...good.map(([rid]) => rid));
@@ -440,7 +455,7 @@ export async function takeData(env, data) {
   return { status: 200, body: out };
 }
 
-// Raw pages older than KEEP_DAYS (183) are deleted. Run by the cron once a UTC day (the first
+// Raw pages older than KEEP_DAYS (75) are deleted. Run by the cron once a UTC day (the first
 // run after 03:00); merged guide data lives elsewhere and is kept.
 export const CLEAN_SQL = `DELETE FROM gather_pages WHERE day < date('now', '-${KEEP_DAYS} days')`;
 export async function cleanUp(env, when) {

@@ -99,7 +99,7 @@ took. At most `DATA_SID_CAP` (120) pages a day per sender code (the rest is sent
 and `DATA_CAP` a day in total.
 
 **The raw pages are private.** They live in their own D1 database `guide-data`, are never
-published or shared (not per page, not per sender code), and are deleted after 183 days by the
+published or shared (not per page, not per sender code), and are deleted after 75 days by the
 03:00 UTC run of the cron. Only merged facts go into the guide packs.
 
 Once (each step needs the owner's yes; done on 2026-11-26, the id is in `wrangler.toml`):
@@ -120,8 +120,9 @@ SELECT day, COUNT(*) AS pages, COUNT(DISTINCT sid) AS senders FROM gather_pages
 WHERE day >= date('now', '-13 days') GROUP BY day ORDER BY day DESC;
 ```
 
-Size: a page is at most 3 KB; `DATA_CAP` 800 a day for 183 days is about 440 MB (the free plan's
-database size limit was 500 MB when this was written; check before raising the cap).
+Size: a page is at most 3 KB; `DATA_CAP` 2000 a day kept 75 days is at most about 450 MB (the free plan's
+database size limit is 500 MB; raising the cap or the 75 days needs a new size check). Pull the
+raw pages (AG `/data`) at least every 75 days, or older ones are gone before they are pulled.
 
 ## What a report holds
 

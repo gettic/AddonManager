@@ -93,7 +93,7 @@ def release_message(exc, name):
         return ("Not out yet", f"{name} has no release to download yet.")
     if kind == "beta_only":
         return (BETA_ONLY, f"{name} is only out as a test (beta) version so far. "
-                "Switch on \"Show beta versions\" to get it.")
+                "Switch on betas (\"Show beta versions\" in Settings) to get it.")
     if kind == "no_asset":
         return ("No download yet", f"{name}'s newest release has no download yet. "
                 "Try again later, or tell a guild officer.")
@@ -195,6 +195,14 @@ def app_updated(version_text):
 BETA_INSTALLED = "Beta installed"
 NO_NORMAL_YET = "There's no normal version of this addon yet."
 BETA_ONLY = "Beta only"   # row status: only test versions out, betas switched off
+GATHER_OFF_HINT = "Share game data is off in Settings, so its data stays on this PC."
+
+
+def parent_failed(name, parent_name):
+    """A pack/part left out because its main addon didn't install in the same run."""
+    return f"{name} wasn't installed because {parent_name} didn't install. Try again later."
+
+
 NEEDS_PARENT = "Needs {parent}"   # a pack row whose main addon can't be installed now
 
 
@@ -203,8 +211,8 @@ def needs_parent(parent_name, beta_only=False, removed=False):
     (removed: the player uninstalled it, so Install all / Update all leave it out)."""
     why = (f"You uninstalled {parent_name}, so Update all leaves it out. Click this pack's "
            f"Install button to get both again." if removed else
-           f"{parent_name} is only out as a test (beta) version so far. Switch on "
-           "\"Show beta versions\" to get both." if beta_only else
+           f"{parent_name} is only out as a test (beta) version so far. Switch on betas "
+           "(\"Show beta versions\" in Settings) to get both." if beta_only else
            f"{parent_name} can't be downloaded right now. Try again later.")
     return (NEEDS_PARENT.format(parent=parent_name),
             f"This pack works only together with {parent_name}. {why}")
@@ -270,9 +278,10 @@ def list_summary(updates, missing):
     return " ".join(parts) or "All addons are up to date."
 
 
-def remove_text(name, where, needed_by=(), from_file=False):
+def remove_text(name, where, needed_by=(), from_file=False, parts=()):
     """The question before removing. where: "bin"/"trash" or None (deleted for good).
-    from_file: an addon installed with Add file... (it has no Install button)."""
+    from_file: an addon installed with Add file... (it has no Install button).
+    parts: names of its parts ("with_parent", e.g. the walking map), removed with it."""
     if where:
         first = f"{name} goes to the {BIN_NAME}."
     else:
@@ -283,11 +292,28 @@ def remove_text(name, where, needed_by=(), from_file=False):
     else:
         text += (f" {ALL_INSTALL} and {ALL_UPDATE} will skip it; use its Install button to "
                  "get it back.")
+    if parts:   # its own paragraph: no lone word on a line of its own
+        text += f"\n\n{', '.join(parts)} {'is' if len(parts) == 1 else 'are'} removed with it."
     if needed_by:
         names = ", ".join(needed_by)
         verb = "needs" if len(needed_by) == 1 else "need"
         text += f"\n\n{names} {verb} {name} and will stop working."
     return text
+
+
+def installs_too(parent_name):
+    """Tooltip on a part's Install button while its main addon isn't installed."""
+    return f"Installs {parent_name} too"
+
+
+def part_of(name, parent_name):
+    """A part (e.g. the walking map): it comes and goes with its main addon."""
+    return f"{name} comes with {parent_name} and is removed with it."
+
+
+def part_remove_failed(names):
+    """A part (e.g. the walking map) couldn't be removed with its main addon."""
+    return f" {', '.join(names)} couldn't be removed; close WoW and use Uninstall on it."
 
 
 def removed_message(name, where):

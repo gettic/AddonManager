@@ -32,6 +32,22 @@ BUILTIN_LIST = {
          "repo": "gettic/All-in-One-Guide", "tag_prefix": "horde-", "parent": "AllinOneGuide",
          "description": "Leveling routes for Horde characters. Needs All-in-One Guide."},
     ],
+    # Read only by app versions after v0.24.0 (older ones ignore unknown keys): entries
+    # v0.24.0 must never see, e.g. the guide's Data Helper (its Install all / Update all
+    # would install it for players who never picked it). Top-level rows; "after" places them.
+    "extras": [
+        {"folder": "AllinOneGuideHelper", "name": "Guide Data Helper",
+         "repo": "gettic/All-in-One-Guide", "tag_prefix": "helper-", "after": "AllinOneGuide",
+         "description": ("Help improve the All-in-One Guide by recording game facts while you "
+                         "play; the Addon Manager shares them while WoW is closed (switch off "
+                         "in its Settings). No guide needed, no names recorded, data kept "
+                         "private.")},
+        {"folder": "AllinOneGuide_WalkMap", "name": "Walking map",
+         "repo": "gettic/All-in-One-Guide", "tag_prefix": "walkmap-", "parent": "AllinOneGuide",
+         "with_parent": True,
+         "description": ("The All-in-One Guide's walking routes. Comes with the guide and is "
+                         "removed with it.")},
+    ],
 }
 
 # The only place addon versions and downloads come from (tests may point elsewhere).

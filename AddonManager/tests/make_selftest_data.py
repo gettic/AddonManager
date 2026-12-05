@@ -39,14 +39,26 @@ def app_update(base, exe):
 
 
 def _guide_packs(base, list_path):
-    """gettic/Guide in the fake API (main + alliance- stream) and its entries in the list."""
+    """gettic/Guide in the fake API (main + alliance- stream + a beta-only helper- stream, like
+    the Data Helper: top-level, placed after the guide, + a beta-only walkmap- stream, like
+    the walking map: a part that comes with the guide) and its entries in the list."""
     gh = os.path.join(base, "gh")
     api = os.path.join(gh, "api")
     url_of = lambda name: pathlib.Path(gh, "dl", name).as_uri()
     main_zip = fixtures.make_zip(os.path.join(gh, "dl", "Guide-v1.0.0.zip"), "Guide", "1.0.0")
     pack_zip = fixtures.make_zip(os.path.join(gh, "dl", "Guide_Alliance-v0.5.0.zip"),
                                  "Guide_Alliance", "0.5.0")
+    helper_zip = fixtures.make_zip(os.path.join(gh, "dl", "GuideHelper-v0.0.1.zip"),
+                                   "GuideHelper", "0.0.1")
+    walk_zip = fixtures.make_zip(os.path.join(gh, "dl", "Guide_WalkMap-v0.1.0-beta.1.zip"),
+                                 "Guide_WalkMap", "0.1.0-beta.1")
     fixtures.write_releases(api, "gettic/Guide", [   # newest first, like GitHub
+        fixtures.release_json("walkmap-v0.1.0-beta.1", [fixtures.asset(
+            "Guide_WalkMap-v0.1.0-beta.1.zip", url_of("Guide_WalkMap-v0.1.0-beta.1.zip"),
+            walk_zip)], prerelease=True, published="2026-11-04T10:00:00Z"),
+        fixtures.release_json("helper-v0.0.1", [fixtures.asset(
+            "GuideHelper-v0.0.1.zip", url_of("GuideHelper-v0.0.1.zip"), helper_zip)],
+            prerelease=True, published="2026-11-03T10:00:00Z"),
         fixtures.release_json("alliance-v0.5.0", [fixtures.asset(
             "Guide_Alliance-v0.5.0.zip", url_of("Guide_Alliance-v0.5.0.zip"), pack_zip)],
             published="2026-11-02T10:00:00Z"),
@@ -61,6 +73,11 @@ def _guide_packs(base, list_path):
          "tag_prefix": "alliance-", "parent": "Guide"},
         {"folder": "Guide_Horde", "name": "Horde routes", "repo": "gettic/Guide",
          "tag_prefix": "horde-", "parent": "Guide"}]
+    doc["extras"] = [   # read only by versions after v0.24.0
+        {"folder": "GuideHelper", "name": "Guide Data Helper", "repo": "gettic/Guide",
+         "tag_prefix": "helper-", "after": "Guide"},
+        {"folder": "Guide_WalkMap", "name": "Walking map", "repo": "gettic/Guide",
+         "tag_prefix": "walkmap-", "parent": "Guide", "with_parent": True}]
     with open(list_path, "w", encoding="utf-8") as f:
         json.dump(doc, f, indent=2)
 

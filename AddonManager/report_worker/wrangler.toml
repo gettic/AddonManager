@@ -21,7 +21,7 @@ database_name = "guide-data"
 database_id = "b349ba4a-4bcb-4c0a-80a8-339dbe212371"
 
 # Reports GitHub didn't take at once are filed by this (every 30 minutes, free); the 03:00 UTC
-# run also deletes raw game data pages older than 183 days.
+# run also deletes raw game data pages older than 75 days.
 [triggers]
 crons = ["*/30 * * * *"]
 
@@ -39,7 +39,7 @@ simple = { limit = 10, period = 60 }
 
 [vars]
 DATA_SID_CAP = "120"           # game data pages per sender code per day (over = sent the next day)
-DATA_CAP = "800"               # game data pages per day in total (fits the free D1 size for 183 days)
+DATA_CAP = "2000"              # game data pages per day in total (at most ~450 MB over the 75 days kept; see SETUP.md)
 REPO = "gettic/All-in-One-Guide"
 REPORT_CAP = "30"              # reports filed per day at most (spam can't go past it)
 TURNSTILE_SITE_KEY = "0x4AAAAAAGUKQbBf3xa4WeEI"        # the public site key from Cloudflare Turnstile (see SETUP.md)

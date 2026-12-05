@@ -47,7 +47,7 @@ Blizzard doesn't officially support playing WoW on Linux, SteamOS or through Pro
 ## How to use it
 
 1. Open `AddonManager.exe`. It looks for your WoW Forever folder by itself (for example `World of Warcraft\_forever_`). It only picks a real WoW Forever folder, never Beta, PTR, Classic or Retail. If it can't find it, click **Choose folder** and pick the folder where WoW Forever is installed.
-2. The list shows each guild addon with the version you have and the latest version (for example v1.2.3). The guild's addons are listed in the guild's order, Guild Hub first. The window is dark with gold lines and knot corners, and the title "Gettic's Addon Manager - A Member of Dane Hird" is at the top. The Install and Update buttons are red, and a row with an update has a light band. With many addons the list scrolls (mouse wheel or the thin gold bar) while the column headers and the buttons at the bottom stay in place. Every other window has the same look. It fits 100 % and 150 % display scaling and works on Linux. The app's own version is shown at the bottom right. When the app opens, the list shows at once with the versions it knew last time, while it checks for updates. The buttons stay greyed out until the check is done (point at one to see why). After the check, the bottom line sums up, for example "All addons are up to date." or "1 update available." The window opens where and as big as you left it. The status is colour-coded:
+2. The list shows each guild addon with the version you have and the latest version (for example v1.2.3). The guild's addons are listed in the guild's order, Guild Hub first. The window is dark with gold lines and knot corners, and the title "Gettic's Addon Manager - A Member of Dane Hird" is at the top. The Install and Update buttons are red, and a row with an update has a light band. With many addons the list scrolls (mouse wheel or the thin gold bar) while the column headers and the buttons at the bottom stay in place. Every other window has the same look. It fits 100 % and 150 % display scaling and works on Linux. The app's own version is shown at the bottom right. When the app opens, the list shows at once with the versions it knew last time, while it checks for updates. The buttons stay greyed out until the check is done (point at one to see why). After the check, the bottom line sums up, for example "All addons are up to date." or "1 update available." The window opens where and as big as you left it. On a small screen (for example a Steam Deck) it never opens taller than the screen, the list scrolls, and the smallest window still shows at least 3 addon rows (also with the "WoW is running" banner). The status is colour-coded:
 
    | Status | Colour |
    | --- | --- |
@@ -81,6 +81,26 @@ All-in-One Guide has route packs, **Alliance routes** and **Horde routes**. Once
 - **Install all** leaves packs you haven't picked alone. **Update all** updates the packs you have.
 - Uninstalling the guide still warns you about installed packs.
 
+## Walking map
+
+**Walking map** is part of All-in-One Guide. It shows under the guide once the guide publishes it.
+
+- It comes with the guide and is removed with it. While the guide is installed, its row has no **Uninstall** button.
+- While the guide isn't installed, the walking map's **Install** button installs the guide too (the tip says "Installs All-in-One Guide too").
+- If you deleted the guide by hand and the walking map is left behind, its row has an **Uninstall** button again.
+- The guide's **Install**, **Install all** and **Update all** put it in. A guide you already have gets it at the next check.
+- It follows your **Show beta versions** setting, like the guide.
+- If only the walking map fails, the guide still counts as installed and the walking map row says why.
+
+## Guide Data Helper
+
+**Guide Data Helper** records game facts for players who don't use the guide. It shows right after All-in-One Guide once it has a release.
+
+- You don't need the guide.
+- **Install all** and **Update all** never add it. Only its own **Install** button does. Once installed, **Update all** keeps it up to date.
+- If **Share game data** is off when you install it, the message says its data stays on this PC.
+- Only versions of Addon Manager newer than v0.24.0 show it (and the walking map).
+
 ## Updating the app itself
 
 When a newer version of Addon Manager is out, a bar appears with **Update now**, **Later** and a **What's new** link.
@@ -100,7 +120,8 @@ A beta is a test version of an addon. It may have bugs. The checkbox **Show beta
 - To go back sooner: with the checkbox off, an addon whose installed beta is newer than its normal version says "Beta installed" and has a **Use vX** button. Click it and confirm "Go back to the normal version?". Your addon settings are kept.
 - **Install all** and **Update all** never go back by itself.
 - If an addon has no normal version yet, the row just says "Beta installed".
-- If an addon so far has only test versions, with the checkbox off its row says "Beta only" and it is not installed. Its tip says to switch on **Show beta versions** to get it.
+- If an addon so far has only test versions, with the checkbox off its row says "Beta only" (a grey state, the tip says to switch on **Show beta versions**) and it is not installed. Route packs, the walking map and the Data Helper are not shown at all then, unless installed.
+- With the checkbox off, an installed addon that only has a test version out shows that version under **Latest**.
 - The Addon Manager's own updates always use normal versions.
 
 ## Uninstalling an addon
@@ -315,15 +336,16 @@ If you use the All-in-One Guide addon, you can report a wrong guide step in the 
 
 ## Share game data
 
-If you use the All-in-One Guide addon, the app can send the game facts the addon keeps on your PC. They help fix and speed up the guides for everyone. This is separate from **Send guide reports**.
+If you use the All-in-One Guide or the Guide Data Helper, the app can send the game facts they keep on your PC. They help fix and speed up the guides for everyone. One switch covers both. This is separate from **Send guide reports**.
 
 - **On by default:** it sends quietly, with no question. To turn it off, click **Settings** and untick **Share game data**. Nothing is sent while it is off, and the random sender code is removed.
-- **Only while WoW is closed:** the app reads the addon's saved file (as text, it never runs or changes it) only when the game is not running. The file is saved when you `/reload`, log out or exit. Each page is sent once.
-- **What is sent:** quests (XP, givers, chains, objectives, rewards offered and picked, abandoned and failed quests), NPC and mob spots (whole map percent), drops, loot gold, deaths, fights (time to kill, spells used), professions, reputation gains, dungeon runs, travel and flights, guide skips and stuck steps, your settings, addon errors and speed, and about you: race, realm, class, spec, group size (a number), game language, addon version, gear item levels, stats, rested XP and the day (no time).
+- **Only while WoW is closed:** the app reads the addons' saved files (as text, it never runs or changes them) only when the game is not running. The files are saved when you `/reload`, log out or exit. Each page is sent once.
+- **When:** right when the app starts, if WoW is closed. All waiting pages go in one go. If you close the app while it sends, its window hides at once and it finishes quietly, up to 10 seconds.
+- **What is sent:** quests (XP, givers, chains, types, objectives, rewards offered and picked, abandoned and failed quests), NPC and mob spots (whole map percent), drops and loot (also from chests and gathering), deaths, fights, rare mob and treasure markers, tamed beasts' abilities, routes you walk, ride or swim (rough map squares), flights, hearthstone cooldown, vendors, trainers and services, professions, reputation gains, dungeon, raid and battleground visits and results, addon errors, and about you: race, realm, class, spec, talent choices, group size (a number), game language, addon version, gear item levels, stats, rested XP, mounts, toys and pets you learn, and the day (no time). Only the guide also records skips, stuck steps, your settings and speed.
 - **Never sent:** your name, account, BattleTag, guild, chat, other players, your gold total, reputation standing or health.
-- **See it first:** **What is sent...**, under the switch in **Settings**, shows the full list and the exact pages on this PC, as they would be sent. It can only read them while WoW is closed.
+- **See it first:** **What is sent...**, under the switch in **Settings**, shows the full list and the exact pages on this PC, as they would be sent. The Data Helper's pages are on their own line. It can only read them while WoW is closed.
 - **Sender code:** a random code made on this PC for each WoW account is sent with the pages, so bad data from one sender can be spotted and left out. It is not linked to your account.
-- **On the server:** your IP address is not stored (the web host sees it while sending, like any website). The raw pages stay private and are deleted after 183 days.
+- **On the server:** your IP address is not stored (the web host sees it while sending, like any website). The raw pages stay private and are deleted after 75 days.
 - **Your rights:** by sharing, you give up your own rights in these lines (CC0), so they can be used freely in the guides. Game content stays Blizzard's.
 - The server's code is public: see `AddonManager\report_worker\`.
 
