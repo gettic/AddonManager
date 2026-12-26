@@ -44,7 +44,9 @@ BUILTIN_LIST = {
                          "private.")},
         {"folder": "AllinOneGuide_WalkMap", "name": "Walking map",
          "repo": "gettic/All-in-One-Guide", "tag_prefix": "walkmap-", "parent": "AllinOneGuide",
-         "with_parent": True,
+         # The last guide version that uses it: newer ones have their own arrow, so the app
+         # then stops installing this and clears the old folder.
+         "with_parent": True, "last_parent": "0.3.1-beta.20",
          "description": ("The All-in-One Guide's walking routes. Comes with the guide and is "
                          "removed with it.")},
     ],

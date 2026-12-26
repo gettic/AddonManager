@@ -311,6 +311,20 @@ def part_of(name, parent_name):
     return f"{name} comes with {parent_name} and is removed with it."
 
 
+NOT_NEEDED = "No longer needed"
+
+
+def not_needed(name, parent_name):
+    """Tooltip: an old part's folder is still there, but its main addon doesn't use it now."""
+    return f"{parent_name} no longer uses {name}. You can uninstall it."
+
+
+def old_parts_removed(names, parent_name):
+    """Old parts went to the Recycle Bin / Trash by themselves after an update."""
+    return (f"{', '.join(names)} moved to the {BIN_NAME}: {parent_name} no longer "
+            f"{'uses it' if len(names) == 1 else 'uses them'}.")
+
+
 def part_remove_failed(names):
     """A part (e.g. the walking map) couldn't be removed with its main addon."""
     return f" {', '.join(names)} couldn't be removed; close WoW and use Uninstall on it."

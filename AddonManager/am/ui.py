@@ -177,6 +177,8 @@ class Row:
         # From the list entry, kept when there is no release to offer (addon is None, e.g.
         # "Beta only" while betas are off): a part of its parent (the walking map) stays one.
         self.with_parent = bool(parent and entry is not None and entry.with_parent)
+        self.last_parent = entry.last_parent if self.with_parent else ""
+        self.retired = False   # its folder is still there, but the main addon outgrew it
         self.tag_prefix = entry.tag_prefix if entry is not None else ""
         self.needs = None      # (status, reason): a pack whose main addon can't go in now
         self.state = None   # None, "queued", "installing", "error"
@@ -1914,6 +1916,7 @@ class App:
             self.settings = config.load_settings()
             self.settings["known_addons"] = [[r.folder, r.name] for r in self.rows]
             config.save_settings(self.settings)
+            self._retire_parts()
             # A removed addon that is back (from the bin, or by hand) counts as normal again.
             back = {f for f in self._removed() if self._installed(f)[0]}
             if back:
@@ -1967,6 +1970,8 @@ class App:
         if self.busy or not self.addons_dir or not rows:
             return
         rows = self._with_children(self._with_parents(rows, from_all))
+        # A part its main addon no longer uses, once this run is done, stays out.
+        rows = [r for r in rows if not _outgrown(r, self._parent_version(r, rows))]
         if not rows:
             self.render()
             return
@@ -2023,7 +2028,7 @@ class App:
 
     def _children_of(self, row):
         """Rows that are part of this one ("with_parent", e.g. the guide's walking map)."""
-        return [r for r in self.rows if r.parent == row.folder and _follows_parent(r)]
+        return [r for r in self.rows if r.parent == row.folder and r.with_parent]
 
     def _with_children(self, rows):
         """rows with each addon's parts ("with_parent") right after it, when they have a
@@ -2049,10 +2054,62 @@ class App:
                 continue
             if not self._installed(row.parent)[0]:
                 continue
+            if _outgrown(row, self._parent_version(row)):
+                continue
             exists, v = self._installed(row.folder)
             if not exists:
                 out.append(row)
         return out
+
+    def _parent_version(self, row, going_in=()):
+        """The version of this row's main addon that counts for "last_parent": the one about
+        to go in (going_in: rows being installed), else the installed one, else the latest."""
+        parent = self._row(row.parent) if row.parent else None
+        if parent is not None and parent in going_in:
+            return parent.latest
+        exists, v = self._installed(row.parent) if row.parent else (False, None)
+        if exists:
+            return v
+        return parent.latest if parent is not None else None
+
+    def _retire_parts(self):
+        """Parts their main addon no longer uses ("last_parent"): no row when the folder is
+        gone, else a "No longer needed" row with only Uninstall (see _clean_parts)."""
+        for row in [r for r in self.rows if _outgrown(r, self._parent_version(r))]:
+            if not self._installed(row.folder)[0]:
+                self._drop_row(row)
+                continue
+            parent = self._row(row.parent)
+            row.retired, row.addon, row.latest = True, None, None
+            row.state, row.beta_seen = None, ""
+            row.problem, row.problem_kind = errors.NOT_NEEDED, "retired"
+            row.problem_full = errors.not_needed(
+                row.name, parent.name if parent is not None else row.parent)
+
+    def _clean_parts(self):
+        """Move the folders of retired parts to the Recycle Bin / Trash, only while the
+        installed main addon is a version that doesn't use them. Without a bin on that drive,
+        or if it fails, the folder stays and its row keeps Uninstall."""
+        if self.busy or not self.addons_dir or self.files.running:
+            return
+        rows = [r for r in self.rows if r.retired and self._installed(r.folder)[0]
+                and self._parent_installed(r) and _outgrown(r, self._parent_version(r))]
+        if not rows:
+            return
+        try:
+            where = self.trash.available(self.addons_dir)
+        except Exception:
+            log.exception("Trash check failed")
+            where = None
+        if not where:
+            return
+        self.busy = True
+        for row in rows:
+            row.state = "removing"
+        self.render()
+        threading.Thread(target=_clean_worker, daemon=True,
+                         args=(self.queue, [r.folder for r in rows], self.addons_dir,
+                               sorted(self._guild_folders()), self.trash.send)).start()
 
     def _row(self, folder):
         return next((r for r in self.rows if r.folder == folder), None)
@@ -2131,6 +2188,7 @@ class App:
             missing = self._missing_parts() if msg[1] is not None else []
             if missing and not self.busy and not self.files.running:
                 self.install_rows(missing)   # e.g. the walking map of an installed guide
+            self._clean_parts()   # nothing while an install runs: "finished" does it then
         elif kind == "start":
             row = self._row(msg[1])
             if row:
@@ -2173,6 +2231,7 @@ class App:
                                  else errors.removed_message(row.name, where))
                 if _gone_row(row, self._installed(folder)[0]):
                     self._drop_row(row)   # a pack/helper that isn't out: no row once gone
+            self._retire_parts()
             self.render()
         elif kind == "part_removed":
             # removed with its main addon: not marked "uninstalled" (it comes back with it)
@@ -2181,6 +2240,21 @@ class App:
                 row.state = None
                 if _gone_row(row, self._installed(row.folder)[0]):
                     self._drop_row(row)   # e.g. a beta walking map while betas are off
+        elif kind == "parts_cleaned":
+            self.busy = False
+            for row in self.rows:
+                if row.state == "removing":
+                    row.state = None
+            gone = [r for r in self.rows if r.folder in msg[1]]
+            for row in gone:
+                self._drop_row(row)
+            if gone:
+                parent = self._row(gone[0].parent)
+                text = errors.old_parts_removed(
+                    [r.name for r in gone], parent.name if parent else gone[0].parent)
+                self.set_message("  ".join(t for t in (self.message_var.get(), text) if t))
+            self.render()
+            self.files.after_load()   # a file dropped/handed over meanwhile
         elif kind == "remove_error":
             self.busy = False
             row = self._row(msg[1])
@@ -2276,8 +2350,10 @@ class App:
                                      + (" " + errors.GATHER_OFF_HINT
                                         if self._gather_off_hint else ""))
             self._gather_off_hint = False
+            self._retire_parts()   # the main addon may have just outgrown a part
             self.render()
             self.files.after_load()
+            self._clean_parts()
 
     def _maybe_send_stats(self):
         """The daily anonymous count (see am\\stats.py): once a day, after the addon list
@@ -2647,8 +2723,16 @@ def _gone_row(row, installed):
 
 def _follows_parent(row):
     """A part of its parent ("with_parent", e.g. the guide's walking map): installed,
-    updated and removed together with it; never on its own without it."""
-    return bool(row.parent and row.with_parent)
+    updated and removed together with it; never on its own without it. Not once its
+    parent no longer uses it (retired): then it can be uninstalled by itself."""
+    return bool(row.parent and row.with_parent and not row.retired)
+
+
+def _outgrown(row, parent_version):
+    """A part whose main addon, at parent_version, is newer than the last version that uses
+    it ("last_parent"). False when either version is missing or can't be compared."""
+    return bool(row.with_parent and row.last_parent and parent_version
+                and versions.compare(parent_version, row.last_parent) == 1)
 
 
 def _hidden_pack(addon, problem, shown_before, installed):
@@ -2727,6 +2811,19 @@ def _remove_worker(q, folder, name, addons_dir, guild_folders, send, where, part
             q.put(("removed", folder, None, errors.remove_message(e, name)))
         else:
             q.put(("remove_error", folder, errors.remove_message(e, name)))
+
+
+def _clean_worker(q, folders, addons_dir, guild_folders, send):
+    """Thread: move the folders of retired parts to the Recycle Bin / Trash;
+    ("parts_cleaned", [folders that went])."""
+    gone = []
+    for folder in folders:
+        try:
+            installer.remove(folder, addons_dir, guild_folders, send=send)
+            gone.append(folder)
+        except Exception:
+            log.exception("Clearing the old %s failed (tried again at the next check)", folder)
+    q.put(("parts_cleaned", gone))
 
 
 def _stats_worker(q, url, payload, allow_local, today, this_week):

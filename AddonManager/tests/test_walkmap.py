@@ -64,6 +64,16 @@ class ManifestTests(unittest.TestCase):
             w = next(a for a in parse(doc).addons if a.folder == "Guide_WalkMap")
             self.assertFalse(w.with_parent, extra)
 
+    def test_last_parent_read(self):
+        for value, want in (("0.2.5", "0.2.5"), ("0.3.1-beta.20", "0.3.1-beta.20"),
+                            (None, ""), (5, ""), ("soon", ""), ("", "")):
+            doc = json.loads(json.dumps(DOC))
+            doc["extras"][0]["last_parent"] = value
+            self.assertEqual(parse(doc).addons[2].last_parent, want, value)
+        doc["extras"][0].update(last_parent="0.2.5", with_parent=False)
+        w = next(a for a in parse(doc).addons if a.folder == "Guide_WalkMap")
+        self.assertEqual(w.last_parent, "")   # only for a part of its parent
+
     def test_real_list_and_old_readers(self):
         with open(os.path.join(HERE, "addons.json"), encoding="utf-8") as f:
             doc = json.load(f)
@@ -75,6 +85,12 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual((w.name, w.repo, w.tag_prefix, w.parent, w.with_parent),
                          ("Walking map", "gettic/All-in-One-Guide", "walkmap-", "AllinOneGuide", True))
         self.assertIn("Comes with the guide and is removed with it.", w.description)
+        self.assertEqual(w.last_parent, "0.3.1-beta.20")
+        for version, over in (("0.3.1-beta.9", False), ("0.3.1-beta.20", False),
+                              ("0.3.1-beta.21", True), ("0.3.1", True), ("0.3.2-beta.1", True),
+                              ("", False), (None, False), ("unknown", False)):
+            row = ui.Row(w.folder, w.name, entry=w, parent=w.parent)
+            self.assertIs(ui._outgrown(row, version), over, version)
         folders = [a.folder for a in m.addons]
         i = folders.index("AllinOneGuide")
         self.assertIn("AllinOneGuide_WalkMap", folders[i + 1:i + 4])   # indented under the guide
@@ -101,7 +117,7 @@ class ManifestTests(unittest.TestCase):
                          "Walking map comes with Guide and is removed with it.")
 
 
-class WindowTests(unittest.TestCase):
+class WindowBase(unittest.TestCase):
     """The main window with the guide, a pack and the walking map (hidden, local fake GitHub)."""
 
     def setUp(self):
@@ -184,6 +200,8 @@ class WindowTests(unittest.TestCase):
     def installed(self, folder):
         return toc.installed(self.addons_dir, folder)
 
+
+class WindowTests(WindowBase):
     def test_no_release_no_row(self):
         self.write(walk=None)
         app = self.make_app()
@@ -424,6 +442,145 @@ class WindowTests(unittest.TestCase):
         self.pump(app)
         self.assertNotEqual(self.cells(app, "Guide_WalkMap")["button_tip"].text,
                             "Installs Guide too")
+
+
+class OutgrownTests(WindowBase):
+    """"last_parent": the guide on offer is v0.2.5 and the last one that used the walking map
+    is v0.2.4 (or v0.2.5 itself, where a test says so)."""
+
+    def write(self, last="0.2.4", **kw):
+        super().write(**kw)
+        with open(self.list_path, "w", encoding="utf-8") as f:
+            json.dump({"format": 1, "addons": DOC["addons"][:1], "packs": DOC["packs"],
+                       "extras": [dict(WALK, last_parent=last)]}, f)
+
+    def folders(self):
+        return sorted(os.listdir(self.addons_dir))
+
+    def neighbours(self):
+        """Folders the cleanup must leave alone."""
+        for name in ("Guide_WalkMap2", "Guide_WalkMapExtra", "Guide_Alliance"):
+            fixtures.make_addon_folder(self.addons_dir, name, "1.0.0")
+
+    def test_last_guide_that_uses_it_still_gets_it(self):
+        self.write(last="0.2.5")
+        app = self.make_app()
+        app.row_widgets["Guide"][1].invoke()
+        self.pump(app)
+        self.assertEqual(self.installed("Guide_WalkMap"), (True, "0.1.0"))
+        self.check_again(app)
+        self.assertEqual(self.installed("Guide_WalkMap"), (True, "0.1.0"))
+        self.assertEqual(os.listdir(self.trash.bin_dir), [])
+
+    def test_new_guide_comes_without_it(self):
+        self.write()
+        app = self.make_app()
+        self.assertEqual([r.folder for r in app.rows], ["Guide", "Guide_Alliance"])
+        app.row_widgets["Guide"][1].invoke()
+        self.pump(app)
+        self.check_again(app)
+        self.assertEqual(self.installed("Guide"), (True, "0.2.5"))
+        self.assertFalse(self.installed("Guide_WalkMap")[0])
+
+    def check_update_clears_it(self, update):
+        self.write(walk_version="0.2.0")   # the walking map has an update too
+        fixtures.make_addon_folder(self.addons_dir, "Guide", "0.2.4")
+        fixtures.make_addon_folder(self.addons_dir, "Guide_WalkMap", "0.1.0")
+        self.neighbours()
+        before = self.folders()
+        app = self.make_app()
+        self.assertTrue(self.installed("Guide_WalkMap")[0])   # v0.2.4 still uses it
+        update(app)
+        self.pump(app)
+        self.pump(app)
+        self.assertEqual(self.installed("Guide"), (True, "0.2.5"))
+        self.assertEqual(os.listdir(self.trash.bin_dir), ["Guide_WalkMap"])
+        self.assertEqual(toc.installed(self.trash.bin_dir, "Guide_WalkMap"),
+                         (True, "0.1.0"))   # not updated first
+        self.assertEqual(self.folders(), [f for f in before if f != "Guide_WalkMap"])
+        self.assertNotIn("Guide_WalkMap", [r.folder for r in app.rows])
+        self.assertEqual(len(app._cells), len(app.rows))
+        self.assertIn("Guide no longer uses it", app.message_var.get())
+
+    def test_guide_update_clears_the_old_folder_only(self):
+        self.check_update_clears_it(lambda app: app.row_widgets["Guide"][1].invoke())
+
+    def test_update_all_clears_the_old_folder_only(self):
+        self.check_update_clears_it(lambda app: app.update_all())
+
+    def test_old_guide_missing_it_gets_it_until_updated(self):
+        self.write()
+        fixtures.make_addon_folder(self.addons_dir, "Guide", "0.2.4")
+        app = self.make_app()
+        self.assertEqual(self.installed("Guide"), (True, "0.2.4"))
+        self.assertTrue(self.installed("Guide_WalkMap")[0])
+        app.row_widgets["Guide"][1].invoke()
+        self.pump(app)
+        self.pump(app)
+        self.assertFalse(self.installed("Guide_WalkMap")[0])
+
+    def test_leftover_is_cleared_at_the_check(self):
+        """The guide was updated by hand or by an older Addon Manager; betas on or off."""
+        for walk in ("normal", "beta", None):
+            with self.subTest(walk):
+                self.write(walk=walk)
+                fixtures.remove(self.trash.bin_dir)
+                os.makedirs(self.trash.bin_dir)
+                fixtures.make_addon_folder(self.addons_dir, "Guide", "0.2.5")
+                fixtures.make_addon_folder(self.addons_dir, "Guide_WalkMap", "0.1.0")
+                app = self.make_app()
+                self.assertFalse(self.installed("Guide_WalkMap")[0])
+                self.assertEqual(os.listdir(self.trash.bin_dir), ["Guide_WalkMap"])
+                app.closed = True
+
+    def test_failed_guide_update_keeps_it(self):
+        self.write(guide_broken=True)
+        fixtures.make_addon_folder(self.addons_dir, "Guide", "0.2.4")
+        fixtures.make_addon_folder(self.addons_dir, "Guide_WalkMap", "0.1.0")
+        app = self.make_app()
+        app.row_widgets["Guide"][1].invoke()
+        self.pump(app)
+        self.assertEqual(self.installed("Guide"), (True, "0.2.4"))
+        self.assertEqual(self.installed("Guide_WalkMap"), (True, "0.1.0"))
+        self.assertEqual(os.listdir(self.trash.bin_dir), [])
+
+    def check_stays(self, app):
+        """The folder is still there: its row says so and has only Uninstall."""
+        self.assertTrue(self.installed("Guide_WalkMap")[0])
+        self.assertFalse(app.busy)
+        cells = self.cells(app, "Guide_WalkMap")
+        self.assertEqual(cells["status"].cget("text"), errors.NOT_NEEDED)
+        self.assertEqual(cells["status_tip"].text, errors.not_needed("Walking map", "Guide"))
+        self.assertIsNotNone(app.remove_widgets["Guide_WalkMap"])
+
+    def test_no_bin_or_in_use_leaves_it_with_uninstall(self):
+        self.write()
+        fixtures.make_addon_folder(self.addons_dir, "Guide", "0.2.5")
+        fixtures.make_addon_folder(self.addons_dir, "Guide_WalkMap", "0.1.0")
+        self.trash.available = lambda _path: None
+        app = self.make_app()
+        self.check_stays(app)   # never deleted for good without asking
+        del self.trash.available
+        self.trash.fail_for = {"Guide_WalkMap"}
+        self.check_again(app)
+        self.check_stays(app)
+        self.trash.fail_for = set()
+        app.remove_widgets["Guide_WalkMap"].invoke()
+        self.pump(app)
+        self.assertFalse(self.installed("Guide_WalkMap")[0])
+        self.assertTrue(self.installed("Guide")[0])
+        self.assertNotIn("Guide_WalkMap", [r.folder for r in app.rows])
+
+    def test_unknown_guide_version_or_no_guide_clears_nothing(self):
+        self.write()
+        fixtures.make_addon_folder(self.addons_dir, "Guide_WalkMap", "0.1.0")
+        app = self.make_app()
+        self.check_stays(app)   # no guide: left for the player
+        app.closed = True
+        fixtures.make_addon_folder(self.addons_dir, "Guide", "")
+        app = self.make_app()
+        self.assertTrue(self.installed("Guide_WalkMap")[0])
+        self.assertEqual(os.listdir(self.trash.bin_dir), [])
 
 
 if __name__ == "__main__":
