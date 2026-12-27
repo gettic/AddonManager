@@ -124,10 +124,6 @@ class WindowBase(unittest.TestCase):
         self.work = fixtures.temp_dir("walkmap_")
         self.root_dir, self.addons_dir = fixtures.make_fake_wow(os.path.join(self.work, "wow"))
         config.save_settings({})
-        # The release cache is kept per server address: a new fake server that gets an earlier
-        # test's port must not be answered with that test's releases.
-        if os.path.exists(config.cache_path()):
-            os.remove(config.cache_path())
         self.root = tk.Tk()
         self.root.withdraw()
         gh = os.path.join(self.work, "gh")
