@@ -22,6 +22,16 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
+      # Made beforehand: build.ps1's "is it installed?" check stops on a clean PC when its
+      # error output is redirected.
+      - name: Build packages (pinned)
+        shell: pwsh
+        working-directory: AddonManager
+        run: |
+          python -m venv .venv-build
+          .venv-build\Scripts\python.exe -m pip install --disable-pip-version-check -q -r requirements-build.txt
+          .venv-build\Scripts\python.exe -m pip install --disable-pip-version-check -q --only-binary=:all: --require-hashes -r requirements-app.txt
+          .venv-build\Scripts\python.exe -c "import cryptography, spake2, tkinterdnd2"
       - name: build.ps1
         shell: powershell
         run: powershell -NoProfile -ExecutionPolicy Bypass -File AddonManager\build.ps1
