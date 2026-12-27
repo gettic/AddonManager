@@ -32,17 +32,17 @@ jobs:
           .venv-build\Scripts\python.exe -m pip install --disable-pip-version-check -q -r requirements-build.txt
           .venv-build\Scripts\python.exe -m pip install --disable-pip-version-check -q --only-binary=:all: --require-hashes -r requirements-app.txt
           .venv-build\Scripts\python.exe -c "import cryptography, spake2, tkinterdnd2"
-      # The runner's TEMP is a short 8.3 path (RUNNER~1); the backup tests compare full paths.
-      - name: Backup tests first (quick answer)
+      # The runner's TEMP is a short 8.3 path (RUNNER~1); the backup tests compare full
+      # paths, and the Wine path tests want a temp folder on C:.
+      - name: Path tests first (quick answer)
         shell: pwsh
         working-directory: AddonManager
         run: |
-          "TEMP: $env:TEMP"
-          $env:ADDONMANAGER_TEST_TMP = "$env:RUNNER_TEMP\t"
-          .venv-build\Scripts\python.exe -m unittest tests.test_backup
+          $env:ADDONMANAGER_TEST_TMP = "C:\amtemp\t"
+          .venv-build\Scripts\python.exe -m unittest tests.test_backup tests.test_linux
       - name: build.ps1
         shell: powershell
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File AddonManager\build.ps1 -TempRoot $env:RUNNER_TEMP
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File AddonManager\build.ps1 -TempRoot C:\amtemp
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: AddonManager-windows
