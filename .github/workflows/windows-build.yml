@@ -1,4 +1,4 @@
-# Builds and checks the Windows Addon Manager with build.ps1 (tests, .exe, self-test and
+# (Temporary) Builds and checks the Windows Addon Manager with build.ps1 (tests, .exe, self-test and
 # self-update test on fake data). Artifact only: it never touches a release.
 name: Windows build
 
