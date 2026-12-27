@@ -8,7 +8,7 @@ import re
 import urllib.parse
 from dataclasses import dataclass
 
-from am import download
+from am import download, versions
 
 log = logging.getLogger(__name__)
 
@@ -52,6 +52,7 @@ class Addon:
     parent: str = ""       # folder of the addon this one belongs under (shown indented)
     after: str = ""        # top-level row placed right after this folder's row and its children
     with_parent: bool = False   # a part of its parent: installed, updated and removed with it
+    last_parent: str = ""   # a part: the last version of its parent that uses it ("" = all do)
 
 
 @dataclass
@@ -73,6 +74,13 @@ def is_safe_prefix(prefix):
     return (isinstance(prefix, str) and 0 < len(prefix) <= MAX_PREFIX
             and bool(_PREFIX_RE.fullmatch(prefix))
             and not re.match(r"v[0-9]", prefix))
+
+
+def last_parent(entry):
+    """An entry's "last_parent" version, or "" if it has none or it can't be read (the part
+    is then always needed: never removed by mistake)."""
+    value = entry.get("last_parent")
+    return value if isinstance(value, str) and versions.parse_full(value) else ""
 
 
 def order_children(addons):
@@ -210,12 +218,14 @@ def _parse_addon(entry, base_url, allow_local):
             return None
         parent = entry.get("parent")
         after = entry.get("after")
+        with_parent = entry.get("with_parent") is True and is_safe_folder(parent)
         return Addon(folder=folder, name=str(entry.get("name") or folder), version="", url="",
                      description=str(entry.get("description") or ""), repo=repo,
                      tag_prefix=prefix or "",
                      parent=parent if is_safe_folder(parent) else "",
                      after=after if is_safe_folder(after) else "",
-                     with_parent=entry.get("with_parent") is True and is_safe_folder(parent))
+                     with_parent=with_parent,
+                     last_parent=last_parent(entry) if with_parent else "")
     if not isinstance(version, str) or not _VERSION_RE.fullmatch(version.strip()):
         log.warning("Addon %s skipped: bad version %r", folder, version)
         return None

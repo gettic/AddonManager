@@ -24,7 +24,7 @@
      "description": "Help improve the All-in-One Guide by recording game facts while you play; the Addon Manager shares them while WoW is closed (switch off in its Settings). No guide needed, no names recorded, data kept private."},
     {"folder": "AllinOneGuide_WalkMap", "name": "Walking map",
      "repo": "gettic/All-in-One-Guide", "tag_prefix": "walkmap-", "parent": "AllinOneGuide",
-     "with_parent": true,
+     "with_parent": true, "last_parent": "0.3.1-beta.20",
      "description": "The All-in-One Guide's walking routes. Comes with the guide and is removed with it."}
   ]
 }

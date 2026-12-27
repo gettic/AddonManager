@@ -11,6 +11,8 @@ import threading
 import time
 import zipfile
 
+from am import config, github
+
 TEST_TMP_ENV = "ADDONMANAGER_TEST_TMP"
 
 
@@ -308,6 +310,15 @@ class LocalServer:
         self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
         self.url = f"http://127.0.0.1:{self.httpd.server_address[1]}/"
         self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
+        self._forget_port()
+
+    def _forget_port(self):
+        """The release cache is kept per server address: a new server that gets the port of an
+        earlier test's server must not be answered with that test's releases."""
+        cache = github.load_cache(config.cache_path())
+        kept = {k: v for k, v in cache.items() if not k.startswith(self.url)}
+        if len(kept) != len(cache):
+            github.save_cache(config.cache_path(), kept)
 
     def __enter__(self):
         self.thread.start()

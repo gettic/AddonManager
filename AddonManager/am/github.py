@@ -418,7 +418,8 @@ def cached_preview(known, base=None, allow_local=False, cache_file=None, show_be
             parent = known_entry.get("parent")
             if manifest_mod.is_safe_folder(parent):
                 addon = dataclasses.replace(addon, parent=parent,
-                                            with_parent=known_entry.get("with_parent") is True)
+                                            with_parent=known_entry.get("with_parent") is True,
+                                            last_parent=manifest_mod.last_parent(known_entry))
             after = known_entry.get("after")
             if manifest_mod.is_safe_folder(after):
                 addon = dataclasses.replace(addon, after=after)

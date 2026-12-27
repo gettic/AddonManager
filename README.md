@@ -91,6 +91,8 @@ All-in-One Guide has route packs, **Alliance routes** and **Horde routes**. Once
 - The guide's **Install**, **Install all** and **Update all** put it in. A guide you already have gets it at the next check.
 - It follows your **Show beta versions** setting, like the guide.
 - If only the walking map fails, the guide still counts as installed and the walking map row says why.
+- Guide v0.3.1-beta.20 is the last version that uses it. With a newer guide, Addon Manager no longer installs or shows the walking map. An old `AllinOneGuide_WalkMap` folder goes to the Recycle Bin (on Linux: the Trash) by itself, and no other folder is touched.
+- If the drive has no Recycle Bin or Trash, or the folder is in use, it stays. Its row then says "No longer needed" and has an **Uninstall** button.
 
 ## Guide Data Helper
 
