@@ -384,6 +384,8 @@ Run the tests from the `AddonManager` folder:
 python -m unittest discover -s tests -t .
 ```
 
+On Linux, `python -m tests.run_parallel --xvfb` runs the same tests several at a time, which is much faster (needs `xvfb-run`).
+
 Build `dist\AddonManager.exe` (needs Python on the build PC; it makes its own build environment with a pinned PyInstaller):
 
 ```

@@ -108,7 +108,8 @@ jobs:
             pip install --disable-pip-version-check -q --only-binary=:all: --require-hashes -r requirements-app.txt
             python -m compileall -q main.py am tests
             work=$(mktemp -d)
-            ADDONMANAGER_TEST_TMP="$work/tests" xvfb-run -a python -m unittest discover -s tests -t .
+            # All tests, several classes at a time (they mostly wait), each on its own screen.
+            ADDONMANAGER_TEST_TMP="$work/tests" python -m tests.run_parallel --xvfb
             pyinstaller --noconfirm --clean --log-level WARN --distpath dist --workpath build AddonManager.spec
             prog=/home/builder/repo/AddonManager/dist/AddonManager
             test -x "$prog/AddonManager"
