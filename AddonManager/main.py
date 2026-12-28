@@ -519,7 +519,11 @@ def main(argv=None):
         _clean_locked_parts()
     from am import selfupdate
     # Leftover AddonManager.exe.old/.new from an update (the old exe may still be closing).
-    selfupdate.cleanup_later(selfupdate.exe_path())
+    # Just updated: .old is the way back until our window is up, so ui.App cleans up then
+    # (Linux can delete a program that still runs). No lock: another window is open and may
+    # be updating right now, so its files are left alone.
+    if lock.held and not args.updated_from:
+        selfupdate.cleanup_later(selfupdate.exe_path())
     if args.updated_from:
         log.info("Started after an update from %s", args.updated_from)
     threading.Thread(target=_clean_partials, daemon=True).start()
@@ -529,10 +533,12 @@ def main(argv=None):
     ui.run(args.manifest, allow_local=bool(args.manifest), wow_override=args.wow,
            hidden=args.hidden, github_api=args.github_api if args.manifest else None,
            updated_from=args.updated_from, open_path=open_path, instance_lock=lock)
-    lock.release()
     # One more quiet try on the way out (the old exe may have closed meanwhile). Only
-    # <exe>.old/.new; a file still in use is simply left for the next start.
-    selfupdate.cleanup(selfupdate.exe_path(), quiet=True)
+    # <exe>.old/.new; a file still in use is simply left for the next start. Not without
+    # the lock: another open window may be updating.
+    if lock.held:
+        selfupdate.cleanup(selfupdate.exe_path(), quiet=True)
+    lock.release()
     return 0
 
 

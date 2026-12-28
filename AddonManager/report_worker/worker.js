@@ -58,8 +58,9 @@ const TYPES = {
   notick: "Step doesn't tick", text: "Text is wrong", danger: "Dangerous spot", other: "Something else",
 };
 // A character name with its realm, the way the game writes it ("Name-Realm"), maybe with
-// accents; realms may have no space ("ArgentDawn").
-const NAME_REALM_RE = /\b\p{Lu}[\p{Ll}]{1,11}-\p{Lu}[\p{L}']{2,24}\b/gu;
+// accents; realms may have no space ("ArgentDawn") and may end in digits ("Area52"). No \b here: it
+// only knows A-Z, so it would miss a name or realm that starts or ends with an accented letter.
+const NAME_REALM_RE = /(?<![\p{L}\p{N}_])\p{Lu}\p{Ll}{1,11}-\p{Lu}\p{L}[\p{L}\p{N}']{1,23}(?![\p{L}\p{N}_])/gu;
 // A basic list (English and Danish) for the needs-review label; nothing is removed for these.
 const RUDE = ["fuck", "fucking", "shit", "cunt", "bitch", "asshole", "bastard", "dick", "pussy",
   "whore", "slut", "nigger", "nigga", "faggot", "fag", "retard", "kys", "kill yourself",
@@ -275,7 +276,7 @@ export async function take(env, line, via) {
     // claim the id first (a second copy at the same moment gets 409)
     const ins = await env.DB.prepare(
       "INSERT OR IGNORE INTO reports (rid, day, via, state, line, tries) VALUES (?1, ?2, ?3, 'pending', ?4, 0)"
-    ).bind(rid, day, via, clean.line).run();
+    ).bind(rid, day, clean.removed ? via + REVIEW : via, clean.line).run();
     if (ins.meta && ins.meta.changes === 0) return { status: 409 };
   } catch {
     return { status: 503 };
@@ -288,7 +289,7 @@ export async function take(env, line, via) {
   }
   try {
     if (number) {
-      await env.DB.prepare("UPDATE reports SET state = 'filed', issue = ?2, line = NULL WHERE rid = ?1")
+      await env.DB.prepare("UPDATE reports SET state = 'filed', issue = ?2, line = NULL, via = replace(via, '+review', '') WHERE rid = ?1")
         .bind(rid, number).run();
       return { status: 201, issue: number, repo };
     }
@@ -298,6 +299,10 @@ export async function take(env, line, via) {
   }
   return { status: 202 };
 }
+
+// Kept behind via while a report waits for GitHub: its stored line is already cleaned, so
+// retry() couldn't tell any more that a name was removed (label "needs-review").
+const REVIEW = "+review";
 
 // Cron: files reports GitHub didn't take at once (at most 10 a run; gives up after 20 tries).
 export async function retry(env) {
@@ -313,12 +318,14 @@ export async function retry(env) {
     }
     let number = null;
     try {
-      number = await fileIssue(env, issueFor(cleanReport(parsed), row.via, repo));
+      const clean = cleanReport(parsed);
+      if (row.via.endsWith(REVIEW)) clean.removed = true;
+      number = await fileIssue(env, issueFor(clean, row.via.replace(REVIEW, ""), repo));
     } catch {
       number = null;
     }
     if (number) {
-      await env.DB.prepare("UPDATE reports SET state = 'filed', issue = ?2, line = NULL WHERE rid = ?1")
+      await env.DB.prepare("UPDATE reports SET state = 'filed', issue = ?2, line = NULL, via = replace(via, '+review', '') WHERE rid = ?1")
         .bind(row.rid, number).run();
     } else {
       await env.DB.prepare(

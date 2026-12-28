@@ -6,6 +6,7 @@ import logging
 import os
 import queue
 import re
+import sys
 import threading
 import time
 import tkinter as tk
@@ -218,6 +219,9 @@ class App:
         self.update_dismissed = False
         self.installing = False
         self.updating = False       # the app's own update is downloading/restarting
+        # Taken by the update just before it swaps the exe, or by _close_now: whoever is
+        # first wins, so the app never closes between the swap's two renames.
+        self._swap_gate = threading.Lock()
         self._was_visible = False
         self.allow_local = allow_local
         if stats_url is None:
@@ -315,7 +319,9 @@ class App:
             self.files.open_later(open_path)
         if updated_from:
             # Started by an update: tell the old exe we're up, and don't offer updates now.
-            selfupdate.mark_ok(APP_VERSION)
+            # Only now may the old exe's copy go (main.py leaves it): it was the way back.
+            if selfupdate.mark_ok(APP_VERSION):
+                selfupdate.cleanup_later(self.app_exe)
             self.update_mode = "done"
             self._render_update_bar()
         else:
@@ -1150,7 +1156,7 @@ class App:
         self.render()
         threading.Thread(target=_app_update_worker, daemon=True,
                          args=(self.queue, self.app_update, self.app_exe,
-                               self.allow_local)).start()
+                               self.allow_local, self._swap_gate)).start()
 
     def _app_swapped(self):
         """The new exe is in place: start it and wait for it to say it's up."""
@@ -1160,16 +1166,20 @@ class App:
             proc = self.restart(self.app_exe, APP_VERSION)
         except Exception:
             log.exception("Could not start the new exe")
-            selfupdate.rollback(self.app_exe)
+            restored = selfupdate.rollback(self.app_exe)
             self._was_visible = False
-            self._app_finished(False)
+            self._app_finished(False, restored)
             return
         self._was_visible = self.root.state() != "withdrawn"
         self.root.withdraw()
         threading.Thread(target=_app_wait_worker, daemon=True,
                          args=(self.queue, self.app_update.version, self.app_exe, proc)).start()
 
-    def _app_finished(self, ok):
+    def _app_finished(self, ok, restored=True):
+        """The new exe is up (ok), or not: then restored = the old exe is back in place."""
+        self.updating = False
+        if self._swap_gate.locked():
+            self._swap_gate.release()
         if ok:
             log.info("Updated to %s; closing the old version", self.app_update.version)
             self.close(finish_gather=False)   # the new version sends the game data itself
@@ -1178,9 +1188,13 @@ class App:
         if self._was_visible:
             self.root.deiconify()
         self.busy = False
-        self.updating = False
-        self.set_message(errors.app_rolled_back(versions.display(self.app_update.version)))
-        self.app_update, self.update_mode = None, None
+        version = versions.display(self.app_update.version)
+        if restored:
+            self.set_message(errors.app_rolled_back(version))
+            self.app_update, self.update_mode = None, None
+        else:   # the bar's button opens the download page
+            self.set_message(errors.app_not_rolled_back(version))
+            self.update_mode, self.update_dismissed = "cant", False
         self.render()
 
     @staticmethod
@@ -2126,11 +2140,28 @@ class App:
             return
         try:
             while not self.closed:   # a message may close the app (Save zip stopped on close)
-                self._handle(self.queue.get_nowait())
-        except queue.Empty:
-            pass
-        if self.closed:
-            return
+                try:
+                    msg = self.queue.get_nowait()
+                except queue.Empty:
+                    break
+                try:
+                    self._handle(msg)
+                except Exception:   # logged; the messages after it still count
+                    self._poll_error()
+            if not self.closed:
+                try:
+                    self._poll_requests()
+                except Exception:
+                    self._poll_error()
+        finally:   # one bad message must never stop the window from listening
+            if not self.closed:
+                self._after = self.root.after(100, self._poll)
+
+    def _poll_error(self):
+        if not self.closed:   # closed meanwhile: its widgets are gone, nothing to report
+            self.root.report_callback_exception(*sys.exc_info())
+
+    def _poll_requests(self):
         self._polls += 1
         lock = self.instance_lock
         if lock is not None and self._polls % 5 == 0:
@@ -2138,7 +2169,6 @@ class App:
             # holding the lock yet (an old exe was closing after an update): try again.
             if lock.held or (self._polls % 50 == 0 and lock.acquire()):
                 self.files.poll_requests(lambda: instance.take_requests(config.home_dir()))
-        self._after = self.root.after(100, self._poll)
 
     def _on_destroy(self, event):
         if event.widget is self.root:
@@ -2332,7 +2362,7 @@ class App:
             self.progress.configure(value=100)
             self._app_swapped()
         elif kind == "app_started":
-            self._app_finished(msg[1])
+            self._app_finished(msg[1], msg[2])
         elif kind == "finished":
             self.busy = False
             self.installing = False
@@ -2510,6 +2540,8 @@ class App:
             return   # never stop a backup/restore half-way; it finishes in seconds
         if self.files.running:
             return   # an install from a file finishes first (it can't stop half-way safely)
+        if self.updating and self._swap_gate.locked():
+            return   # the new exe is being put in place: takes seconds, then it takes over
         if self._exit_worker is not None:
             return   # already stopping a Receive/Send; it closes by itself (_close_when_stopped)
         d = self.backup_dialog
@@ -2589,6 +2621,12 @@ class App:
         self._close_now()
 
     def _close_now(self):
+        if self.closed:
+            return
+        if self.updating and not self._swap_gate.acquire(blocking=False):
+            # The swap began while the hidden window waited for game data: let it finish.
+            self.root.after(CLOSE_POLL_MS, self._close_now)
+            return
         self._save_geometry()
         if self.backup_dialog is not None and getattr(self.backup_dialog, "kept", None):
             try:   # a Restore window of a locked backup: its hidden plain copy goes now
@@ -2840,25 +2878,33 @@ def _update_check_worker(q, github_api, allow_local, failed, force=False):
                                           use_fresh_cache=not force, failed=failed)))
 
 
-def _app_update_worker(q, update, exe, allow_local):
-    """Thread: download + check + swap the app's own exe."""
+def _app_update_worker(q, update, exe, allow_local, gate):
+    """Thread: download + check + swap the app's own exe. gate (App._swap_gate) is taken
+    before the swap and kept until the update is over; no gate = the app is closing."""
+    swapping = False
     try:
         selfupdate.fetch(update, exe, allow_local,
                          progress=lambda done, total: q.put(("app_progress", done, total)))
+        swapping = gate.acquire(blocking=False)
+        if not swapping:
+            log.info("The app is closing; the update isn't put in place")
+            return
         selfupdate.swap(exe)
         q.put(("app_swapped",))
     except Exception as e:
         log.exception("App update failed")
+        if swapping:
+            gate.release()
         q.put(("app_error", errors.app_update_message(e)))
 
 
 def _app_wait_worker(q, version, exe, proc):
     """Thread: wait for the new exe to say it's up; roll back if it doesn't."""
-    ok = selfupdate.wait_ok(version, proc)
+    ok, restored = selfupdate.wait_ok(version, proc), True
     if not ok:
         log.warning("New exe %s didn't confirm; rolling back", version)
-        selfupdate.rollback(exe, proc)
-    q.put(("app_started", ok))
+        restored = selfupdate.rollback(exe, proc)
+    q.put(("app_started", ok, restored))
 
 
 def run(manifest_location=None, allow_local=False, wow_override=None, hidden=False,

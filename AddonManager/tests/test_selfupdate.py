@@ -6,6 +6,7 @@ import gc
 import json
 import os
 import pathlib
+import threading
 import time
 import tkinter as tk
 import unittest
@@ -350,6 +351,35 @@ class Files(unittest.TestCase):
         run.assert_called_once()
         self.assertEqual(sorted(os.listdir(self.app_dir)), ["AddonManager.exe", "notes.txt"])
 
+    def _run_main(self, argv, held=True):
+        """main.main(argv) without a window; returns the cleanup_later mock."""
+        import main
+        from am import instance
+        with mock.patch.object(selfupdate, "exe_path", return_value=self.exe), \
+                mock.patch.object(selfupdate, "cleanup_later") as later, \
+                mock.patch.object(instance.Lock, "held", held), \
+                mock.patch.object(ui, "run"), mock.patch.object(main, "set_dpi_aware"), \
+                mock.patch.object(config, "setup_logging"):
+            self.assertEqual(main.main(argv), 0)
+        return later
+
+    def test_main_leaves_old_until_new_window_is_up(self):
+        self._run_main(["--updated-from", "0.1.0"]).assert_not_called()
+
+    def test_second_window_leaves_update_files_alone(self):
+        for name in (".old", ".new"):
+            with open(self.exe + name, "w") as f:
+                f.write("x")
+        self._run_main([], held=False).assert_not_called()
+        self.assertTrue(os.path.exists(self.exe + ".old") and os.path.exists(self.exe + ".new"))
+
+    def test_fetch_disk_full(self):
+        with mock.patch.object(selfupdate.download, "download_file",
+                               side_effect=OSError(28, "No space left on device")):
+            with self.assertRaises(selfupdate.UpdateError) as c:
+                selfupdate.fetch(selfupdate.pick(release(), "0.1.0"), self.exe)
+        self.assertEqual(errors.app_update_message(c.exception), errors.DISK_FULL)
+
     def test_cleanup_only_its_own_files(self):
         for name in ("AddonManager.exe.old", "AddonManager.exe.new", "notes.txt",
                      "AddonManager.exe.older"):
@@ -634,6 +664,119 @@ class Bar(unittest.TestCase):
         self.assertFalse(self.shown(app))
         selfupdate.cleanup(self.exe)
         self.assertEqual(sorted(os.listdir(self.app_dir)), ["AddonManager.exe"])
+
+    def test_rollback_that_fails_is_said(self):
+        with mock.patch.object(selfupdate, "WAIT_SECONDS", 0.5), \
+                mock.patch.object(selfupdate, "rollback", return_value=False):
+            app = self.make_app()
+            self.pump(app, lambda: app.update_mode == "offer" and not app.busy)
+            app.update_now_button.invoke()
+            self.pump(app, lambda: not app.busy and not app.updating)
+        self.assertIn("couldn't be put back", app.message_var.get())
+        self.assertNotIn("is back", app.message_var.get())
+        self.assertTrue(self.shown(app))
+        app.update_now_button.invoke()
+        self.assertEqual(self.links, [selfupdate.DOWNLOAD_PAGE])
+
+    def test_new_window_removes_old_only_after_confirming(self):
+        for confirmed in (False, True):
+            with open(self.exe + ".old", "wb") as f:
+                f.write(b"old")
+            real = selfupdate.mark_ok
+
+            def mark(version):
+                self.assertTrue(os.path.exists(self.exe + ".old"))
+                return confirmed and real(version)
+
+            with mock.patch.object(selfupdate, "mark_ok", mark):
+                app = self.make_app(updated_from="0.0.9")
+                self.pump(app, lambda: not app.busy)
+                end = time.time() + (5 if confirmed else 0.3)
+                while time.time() < end and os.path.exists(self.exe + ".old"):
+                    time.sleep(0.02)
+            self.assertEqual(os.path.exists(self.exe + ".old"), not confirmed)
+            app.close()
+            self.root = tk.Tk()
+            self.root.withdraw()
+
+    def test_close_waits_for_the_swap(self):
+        inside, go = threading.Event(), threading.Event()
+        real = selfupdate.swap
+
+        def slow_swap(exe):
+            inside.set()
+            go.wait(10)
+            real(exe)
+
+        def restart(_exe, _version):
+            selfupdate.mark_ok("99.0.0")
+            return FakeProc()
+
+        with mock.patch.object(selfupdate, "swap", slow_swap):
+            app = self.make_app(restart=restart)
+            self.pump(app, lambda: app.update_mode == "offer" and not app.busy)
+            app.update_now_button.invoke()
+            self.pump(app, inside.is_set)
+            app.close()
+            app._close_now()   # the hidden window's own way out waits too
+            self.assertFalse(app.closed)
+            go.set()
+            self.pump(app, lambda: app.closed)
+        self.assertTrue(app.closed)
+        with open(self.exe, "rb") as f:
+            self.assertEqual(f.read(), pathlib.Path(self.new_path).read_bytes())
+
+    def test_close_during_the_download_never_swaps(self):
+        inside, go, done = threading.Event(), threading.Event(), threading.Event()
+        real = ui._app_update_worker
+
+        def slow_fetch(*_a, **_k):
+            inside.set()
+            go.wait(10)
+
+        def worker(*args):
+            real(*args)
+            done.set()
+
+        with mock.patch.object(selfupdate, "fetch", slow_fetch), \
+                mock.patch.object(ui, "_app_update_worker", worker), \
+                mock.patch.object(selfupdate, "swap") as swap:
+            app = self.make_app()
+            self.pump(app, lambda: app.update_mode == "offer" and not app.busy)
+            app.update_now_button.invoke()
+            self.pump(app, inside.is_set)
+            app.close()
+            self.assertTrue(app.closed)
+            go.set()
+            self.assertTrue(done.wait(5))
+        swap.assert_not_called()
+
+    def test_failed_swap_can_be_tried_again_and_closed(self):
+        with mock.patch.object(selfupdate, "swap",
+                               side_effect=selfupdate.UpdateError("locked", "x")):
+            app = self.make_app()
+            self.pump(app, lambda: app.update_mode == "offer" and not app.busy)
+            app.update_now_button.invoke()
+            self.pump(app, lambda: not app.busy)
+        self.assertFalse(app._swap_gate.locked())
+        app.close()
+        self.assertTrue(app.closed)
+
+    def test_one_bad_message_does_not_stop_the_window(self):
+        app = self.make_app()
+        self.pump(app, lambda: app.update_mode == "offer" and not app.busy)
+        seen = []
+        self.root.report_callback_exception = lambda *exc: seen.append(exc[0])
+        app.busy = True
+        app.queue.put(("file_plan",))      # too short: _handle raises
+        app.queue.put(("finished", []))    # what ends the job
+        self.pump(app, lambda: not app.busy, timeout=5)
+        self.assertFalse(app.busy)
+        self.assertEqual(seen, [IndexError])
+        app.set_message("")
+        app.queue.put(("app_error", "still listening"))
+        self.pump(app, lambda: app.message_var.get() == "still listening", timeout=5)
+        self.assertEqual(app.message_var.get(), "still listening")
 
     def test_damaged_download_keeps_exe(self):
         with open(self.new_path, "ab") as f:

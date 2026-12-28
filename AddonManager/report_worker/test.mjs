@@ -43,7 +43,7 @@ class FakeDB {
           return { meta: { changes: 1 } };
         }
         const r = db.rows.get(args[0]);
-        if (sql.includes("state = 'filed'")) Object.assign(r, { state: "filed", issue: args[1], line: null });
+        if (sql.includes("state = 'filed'")) Object.assign(r, { state: "filed", issue: args[1], line: null, via: r.via.replace("+review", "") });
         else if (sql.includes("state = 'dropped', line = NULL")) Object.assign(r, { state: "dropped", line: null });
         else if (sql.includes("tries = tries + 1, state = CASE")) {
           r.tries += 1;
@@ -256,6 +256,38 @@ test("Name-Realm is removed (new checksum), rude words flagged", () => {
   assert.ok(plain.line.includes(";x=41;y=66;") && !plain.line.includes("41.2") && !plain.line.includes("65.9"));
   assert.ok(parseLine(plain.line), "the rounded line checks out");
   assert.equal(cleanReport(parseLine(LINE_B)).fields.x, undefined, "no location stays none");
+});
+
+test("Name-Realm with accented first / last letters or digits is removed too", () => {
+  for (const name of ["Éowyn-Firemaw", "Ørsted-Firemaw", "Zoë-Firemaw", "Bob-Área52", "Bob-Area52", "Bob-Forêt",
+    "Bob-Doré", "Иван-Гордунни", "Bob-Kel'Thuzad"]) {
+    const c = cleanReport(parseLine(line("ac1", strictEscape(`Hi ${name}, bye`))));
+    assert.equal(c.fields.note, "Hi [name removed], bye", name);
+    assert.ok(c.removed, name);
+  }
+  for (const text of ["Step-Q12 is wrong", "well-known spot", "Go North-east", "NPC-Id 12"]) {
+    const c = cleanReport(parseLine(line("ac2", strictEscape(text))));
+    assert.equal(c.fields.note, text);
+    assert.ok(!c.removed, text);
+  }
+});
+
+test("GitHub down: a report with a removed name keeps needs-review when the cron files it", async () => {
+  for (const via of ["app", "web"]) {
+    const e = env();
+    gh.status = 502;
+    gh.issues = [];
+    assert.equal((await take(e, line("nr1", "Hi from Bob-Firemaw"), via)).status, 202);
+    assert.equal((await take(e, line("nr2", "nothing removed"), via)).status, 202);
+    assert.ok(!e.DB.rows.get("nr1").line.includes("Firemaw"));
+    gh.status = 201;
+    await retry(e);
+    const [one, two] = gh.issues;
+    assert.ok(one.labels.includes("needs-review") && one.labels.includes("via-" + via));
+    assert.ok(one.body.includes("A character name was removed"));
+    assert.ok(!two.labels.includes("needs-review") && two.labels.includes("via-" + via));
+    assert.equal(e.DB.rows.get("nr1").via, via, "the count by app / web stays right");
+  }
 });
 
 test("the issue shows whole-percent x / y and no time of day", () => {

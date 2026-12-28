@@ -1,5 +1,6 @@
 """Plain messages for players. The technical detail goes to the log file."""
 
+import errno
 import os
 
 from am.download import DownloadError
@@ -9,6 +10,7 @@ from am.manifest import ManifestError
 # Where the details are: Settings has an Open log folder link (no right-click needed).
 DETAILS = " (Details: Settings > Open log folder.)"
 SYSTEM = "Windows" if os.name == "nt" else "Your system"
+DISK_FULL = "Your disk is full. Free some space and try again."
 THIS_PC = "this PC" if os.name == "nt" else "this computer"
 YOUR_PC = "your PC" if os.name == "nt" else "your computer"
 
@@ -101,6 +103,12 @@ def release_message(exc, name):
             "later, or tell a guild officer." + DETAILS)
 
 
+def is_disk_full(exc):
+    """A plain OSError that means "no room left" (Linux/Python errno, Windows codes)."""
+    return isinstance(exc, OSError) and (exc.errno == errno.ENOSPC
+                                         or getattr(exc, "winerror", None) in (39, 112))
+
+
 def install_message(exc, name):
     """Message for a failed install of the addon called `name`."""
     kind = getattr(exc, "kind", "")
@@ -130,7 +138,7 @@ def install_message(exc, name):
         if kind == "locked":
             return f"Some files of {name} are in use. Close WoW and try again."
         if kind == "disk_full":
-            return "Your disk is full. Free some space and try again."
+            return DISK_FULL
         if kind == "bad_folder":
             return FOLDER_GONE
         if kind == "link":
@@ -138,6 +146,8 @@ def install_message(exc, name):
                     "so I left it alone.")
     if isinstance(exc, ManifestError):
         return manifest_message(exc)
+    if is_disk_full(exc):   # while downloading (unpacking raises InstallError disk_full)
+        return DISK_FULL
     return (f"Something went wrong while installing {name}. Your old version is still "
             "there." + DETAILS)
 
@@ -178,6 +188,8 @@ def app_update_message(exc):
     if kind == "damaged":
         return ("The update download was damaged or doesn't match, so nothing was changed. "
                 "Try again later.")
+    if kind == "disk_full":
+        return DISK_FULL
     return ("The update didn't finish. Your current version still works. Try again later."
             + DETAILS)
 
@@ -185,6 +197,13 @@ def app_update_message(exc):
 def app_rolled_back(version_text):
     return (f"The new Addon Manager {version_text} didn't start, so your old version is back. "
             "That version won't be offered again." + DETAILS)
+
+
+def app_not_rolled_back(version_text):
+    """The new version didn't start and the old one couldn't be put back either."""
+    return (f"The new Addon Manager {version_text} didn't start, and your old version couldn't "
+            "be put back. Before you close this window, click Open download page and get a "
+            "fresh copy." + DETAILS)
 
 
 def app_updated(version_text):

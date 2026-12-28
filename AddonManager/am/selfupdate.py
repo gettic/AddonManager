@@ -5,7 +5,8 @@ this one, asset AddonManager.exe with a sha256 digest) -> download next to the e
 AddonManager.exe.new (sha256 + size + 'MZ' checked) -> swap (running exe -> .old, .new ->
 exe; put back on failure) -> start the new exe -> it writes update-ok.txt -> the old one
 exits. If the new one doesn't confirm in time: roll back and never offer that version again.
-Leftover .old/.new files (exactly those two names) are removed at the next start.
+Leftover .old/.new files (exactly those two names) are removed at the next start, and after
+an update only once the new one has confirmed (.old is the way back until then).
 Never writes inside a WoW folder, never uses a token, nothing from any other host.
 Linux (SteamOS) works the same with its own asset (config.APP_ASSET, an AppImage), an
 ELF + AppImage check instead of 'MZ', and the .new file made executable before the swap
@@ -22,7 +23,7 @@ import sys
 import threading
 import time
 
-from am import config, download, github, sysenv, versions, wowpath
+from am import config, download, errors, github, sysenv, versions, wowpath
 from am import manifest as manifest_mod
 
 log = logging.getLogger(__name__)
@@ -273,7 +274,7 @@ def fetch(update, exe, allow_local=False, progress=None, min_bytes=MIN_BYTES):
         raise
     except OSError as e:
         _remove(new)
-        raise UpdateError("failed", str(e)) from e
+        raise UpdateError("disk_full" if errors.is_disk_full(e) else "failed", str(e)) from e
 
 
 # ---------- 4. swap ----------
@@ -386,13 +387,16 @@ def clear_ok():
 
 
 def mark_ok(version):
-    """Called by the new exe once its window is up."""
+    """Called by the new exe once its window is up. True if it was written (only then may
+    <exe>.old go: without it the old exe puts itself back)."""
     try:
         os.makedirs(config.home_dir(), exist_ok=True)
         with open(ok_path(), "w", encoding="utf-8") as f:
             f.write(versions.plain(version))
+        return True
     except OSError:
         log.exception("Could not write %s", ok_path())
+        return False
 
 
 def restart_env(environ=None, linux=None, frozen=None):

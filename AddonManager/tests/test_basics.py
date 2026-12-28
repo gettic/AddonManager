@@ -162,6 +162,12 @@ class ErrorTests(unittest.TestCase):
             msg = errors.install_message(exc, "Taxi Time")
             self.assertTrue(msg and "Traceback" not in msg and "Error" not in msg, msg)
 
+    def test_disk_full_while_downloading(self):
+        full = OSError(28, "No space left on device")
+        self.assertEqual(errors.install_message(full, "Taxi Time"), errors.DISK_FULL)
+        other = errors.install_message(OSError(5, "I/O error"), "Taxi Time")
+        self.assertIn("Something went wrong", other)
+
 
 if __name__ == "__main__":
     unittest.main()
