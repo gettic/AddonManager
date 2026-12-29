@@ -108,7 +108,8 @@ jobs:
             pip install --disable-pip-version-check -q --only-binary=:all: --require-hashes -r requirements-app.txt
             python -m compileall -q main.py am tests
             work=$(mktemp -d)
-            ADDONMANAGER_TEST_TMP="$work/tests" xvfb-run -a python -m unittest discover -s tests -t .
+            # All tests, several classes at a time (they mostly wait), each on its own screen.
+            ADDONMANAGER_TEST_TMP="$work/tests" python -m tests.run_parallel --xvfb
             pyinstaller --noconfirm --clean --log-level WARN --distpath dist --workpath build AddonManager.spec
             prog=/home/builder/repo/AddonManager/dist/AddonManager
             test -x "$prog/AddonManager"
@@ -185,27 +186,6 @@ jobs:
           '
           mv /usr/lib/ssl.moved /usr/lib/ssl
 
-      # The real thing, like SteamOS (no /usr/lib/ssl): the guild's addon list from this
-      # commit, its releases from the real GitHub API and every addon's real release zip
-      # (made on Windows: "\" between folders), installed into a fake WoW folder. No
-      # token: the same public, logged-out requests a player's program makes.
-      - name: Real download self-test (GitHub, like SteamOS)
-        run: |
-          mv /usr/lib/ssl /usr/lib/ssl.moved
-          runuser -u builder -- bash -euo pipefail -c '
-            cd /home/builder/repo/AddonManager
-            . /home/builder/venv/bin/activate
-            export APPIMAGE_EXTRACT_AND_RUN=1
-            work=$(mktemp -d)
-            mapfile -t data < <(python -m tests.make_selftest_data "$work/selftest")
-            xvfb-run -a /home/builder/out/AddonManager-x86_64.AppImage --selftest \
-                --manifest /home/builder/repo/addons.json --wow "${data[1]}" \
-                --home "$work/home" --selftest-out "$work/selftest.json" \
-              || { cat "$work/selftest.json" || true; exit 1; }
-            python -c "import json,sys; r=json.load(open(sys.argv[1])); [print(s[\"step\"], \"ok\" if s[\"ok\"] else \"FAILED\", s[\"detail\"]) for s in r[\"steps\"] if s[\"step\"] in (\"manifest\", \"releases\", \"certificates\") or s[\"step\"].startswith(\"install \")]" "$work/selftest.json"
-          '
-          mv /usr/lib/ssl.moved /usr/lib/ssl
-
       - name: Package and sha256
         run: |
           mkdir -p out
@@ -227,8 +207,68 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  attach:
+  # Its own job because GitHub limits logged-out requests per address and build machines
+  # share addresses: when it is refused, "Re-run failed jobs" repeats only this job, on
+  # another machine, with the same built AppImage. The attach job still waits for it.
+  real-download:
     needs: build
+    runs-on: ubuntu-24.04
+    container:   # the same image as the build job
+      image: python:3.13-bookworm@sha256:cc55e4ded9c95f6ce2133b3d096db43f214d280c2a8af65d83e246c8fa7d168c
+    permissions:
+      contents: read
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: ${{ inputs.tag != '' && format('refs/tags/{0}', inputs.tag) || github.ref }}
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: AddonManager-linux
+          path: out
+
+      - name: Tools, Python packages and the built program
+        run: |
+          (cd out && sha256sum -c SHA256SUMS)
+          apt-get update
+          apt-get install -y --no-install-recommends xvfb xauth xfonts-base fonts-dejavu-core libarchive-tools
+          useradd -m builder
+          mkdir /home/builder/repo /home/builder/out
+          cp -r addons.json AddonManager /home/builder/repo/
+          install -m 755 out/AddonManager-x86_64.AppImage /home/builder/out/AddonManager-x86_64.AppImage
+          chown -R builder:builder /home/builder/repo /home/builder/out
+          runuser -u builder -- bash -euo pipefail -c '
+            cd /home/builder/repo/AddonManager
+            python -m venv /home/builder/venv
+            . /home/builder/venv/bin/activate
+            pip install --disable-pip-version-check -q --only-binary=:all: --require-hashes -r requirements-app.txt
+          '
+
+      # The real thing, like SteamOS (no /usr/lib/ssl): the guild's addon list from this
+      # commit, its releases from the real GitHub API and every addon's real release zip
+      # (made on Windows: "\" between folders), installed into a fake WoW folder. No
+      # token: the same public, logged-out requests a player's program makes.
+      - name: Real download self-test (GitHub, like SteamOS)
+        run: |
+          mv /usr/lib/ssl /usr/lib/ssl.moved
+          runuser -u builder -- bash -euo pipefail -c '
+            cd /home/builder/repo/AddonManager
+            . /home/builder/venv/bin/activate
+            export APPIMAGE_EXTRACT_AND_RUN=1
+            work=$(mktemp -d)
+            mapfile -t data < <(python -m tests.make_selftest_data "$work/selftest")
+            xvfb-run -a /home/builder/out/AddonManager-x86_64.AppImage --selftest \
+                --manifest /home/builder/repo/addons.json --wow "${data[1]}" \
+                --home "$work/home" --selftest-out "$work/selftest.json" \
+              || { cat "$work/selftest.json" || true; exit 1; }
+            python -c "import json,sys; r=json.load(open(sys.argv[1])); [print(s[\"step\"], \"ok\" if s[\"ok\"] else \"FAILED\", s[\"detail\"]) for s in r[\"steps\"] if s[\"step\"] in (\"manifest\", \"releases\", \"certificates\") or s[\"step\"].startswith(\"install \")]" "$work/selftest.json"
+          '
+          mv /usr/lib/ssl.moved /usr/lib/ssl
+
+  attach:
+    needs: [build, real-download]
     if: inputs.tag != ''
     runs-on: ubuntu-24.04
     permissions:
